@@ -4,7 +4,8 @@ import type { Database } from '../../supabase/database.types';
 // Only the PUBLIC anon key is allowed client-side.
 // The service-role key MUST NEVER appear here or in any frontend bundle.
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ??
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY) as string | undefined;
 
 /**
  * True when both env vars are present and non-placeholder.

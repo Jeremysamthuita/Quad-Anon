@@ -14,8 +14,7 @@
 
 -- posts: feed query (campus + unexpired + newest first)
 CREATE INDEX IF NOT EXISTS idx_posts_campus_expires
-  ON posts (university_id, expires_at DESC)
-  WHERE expires_at > now();
+  ON posts (university_id, expires_at DESC);
 
 -- posts: author's own posts
 CREATE INDEX IF NOT EXISTS idx_posts_author ON posts (author_id);
@@ -30,8 +29,7 @@ CREATE INDEX IF NOT EXISTS idx_comments_author ON comments (author_id);
 
 -- whispers: feed query (campus + unexpired + newest first)
 CREATE INDEX IF NOT EXISTS idx_whispers_campus_expires
-  ON whispers (university_id, expires_at DESC)
-  WHERE expires_at > now();
+  ON whispers (university_id, expires_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_whispers_author ON whispers (author_id);
 
@@ -44,8 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_whisper_comments_whisper ON whisper_comments (whi
 
 -- messages: per conversation, unexpired, newest first
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_expires
-  ON messages (conversation_id, expires_at DESC)
-  WHERE expires_at > now();
+  ON messages (conversation_id, expires_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages (sender_id);
 
