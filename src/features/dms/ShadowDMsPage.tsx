@@ -43,6 +43,7 @@ import {
   Eye,
   EyeOff,
   Sparkles,
+  Smile,
 } from 'lucide-react';
 
 interface RichMessage extends DirectMessage {
@@ -59,12 +60,163 @@ interface RichConversation extends Conversation {
 }
 
 const QUICK_REACTIONS = ['🔥', '😂', '❤️', '👏', '😮'];
+const RX_MARKER = '\n[[RX:';
+const REPLY_MARKER = '\n[[REPLY:';
+
+type DmReplyMeta = { sender: string; text: string };
+
+function decodeDmMeta(raw: string): {
+  text: string;
+  reactions: string[];
+  replyTo?: DmReplyMeta;
+} {
+  let working = raw;
+  let reactions: string[] = [];
+  let replyTo: DmReplyMeta | undefined;
+
+  const rxIdx = working.lastIndexOf(RX_MARKER);
+  if (rxIdx !== -1 && working.endsWith(']]')) {
+    const jsonPart = working.slice(rxIdx + RX_MARKER.length, -2);
+    try {
+      const parsed = JSON.parse(jsonPart);
+      if (Array.isArray(parsed)) {
+        reactions = parsed.filter((item): item is string => typeof item === 'string');
+        working = working.slice(0, rxIdx);
+      }
+    } catch {
+      // keep raw text if reaction marker is malformed
+    }
+  }
+
+  const replyIdx = working.lastIndexOf(REPLY_MARKER);
+  if (replyIdx !== -1 && working.endsWith(']]')) {
+    const jsonPart = working.slice(replyIdx + REPLY_MARKER.length, -2);
+    try {
+      const parsed = JSON.parse(jsonPart);
+      if (parsed && typeof parsed.sender === 'string' && typeof parsed.text === 'string') {
+        replyTo = { sender: parsed.sender, text: parsed.text };
+        working = working.slice(0, replyIdx);
+      }
+    } catch {
+      // keep raw text if reply marker is malformed
+    }
+  }
+
+  return { text: working, reactions, replyTo };
+}
+
+function encodeDmMeta(text: string, reactions: string[], replyTo?: DmReplyMeta): string {
+  const clean = decodeDmMeta(text).text;
+  let out = clean;
+  if (replyTo && replyTo.text.trim()) {
+    out += `${REPLY_MARKER}${JSON.stringify({
+      sender: replyTo.sender,
+      text: replyTo.text.slice(0, 140),
+    })}]]`;
+  }
+  if (reactions.length > 0) {
+    const unique = Array.from(new Set(reactions));
+    out += `${RX_MARKER}${JSON.stringify(unique)}]]`;
+  }
+  return out;
+}
 const RED_PACKET_PROMPTS = [
-  'Compliment drop: You bring seriously good energy to campus.',
-  'Icebreaker: What is one song that gets you through late-night study?',
-  'Hot take check: Library 3rd floor or union gazebos for reading?',
-  'Mini dare: Share your current study snack in 3 words.',
+  'Plot twist: this chat might just be the highlight of my whole day.',
+  'Be honest… are you always this charming or are you showing off for me?',
+  'Quick confession: you definitely make this conversation hard to close.',
+  'No pressure, just curious — when are we upgrading from texting to a real hangout?',
+  'Cheeky dare: drop your boldest honest thought about this chat right now.',
+  'Random verdict: 10/10 vibe. Would definitely reply too fast again.',
 ];
+
+const BALLOON_PARTICLES = [
+  { emoji: '🎈', x: -135, y: -210, rotate: -18, delay: 0.0, duration: 1.05, color: '#ef4444' },
+  { emoji: '🎈', x: -85, y: -260, rotate: -10, delay: 0.05, duration: 1.15, color: '#f59e0b' },
+  { emoji: '🎈', x: -35, y: -230, rotate: 8, delay: 0.02, duration: 1.0, color: '#10b981' },
+  { emoji: '🎈', x: 20, y: -275, rotate: -6, delay: 0.07, duration: 1.2, color: '#3b82f6' },
+  { emoji: '🎈', x: 75, y: -245, rotate: 14, delay: 0.03, duration: 1.1, color: '#ec4899' },
+  { emoji: '🎈', x: 130, y: -200, rotate: 20, delay: 0.08, duration: 1.05, color: '#f97316' },
+  { emoji: '🎈', x: -105, y: -150, rotate: -12, delay: 0.1, duration: 0.95, color: '#14b8a6' },
+  { emoji: '🎈', x: -5, y: -180, rotate: 6, delay: 0.04, duration: 0.98, color: '#ef4444' },
+  { emoji: '🎈', x: 105, y: -145, rotate: 16, delay: 0.11, duration: 1.0, color: '#f59e0b' },
+  { emoji: '🎉', x: -60, y: -120, rotate: -22, delay: 0.06, duration: 0.9, color: '#ec4899' },
+  { emoji: '🎉', x: 60, y: -125, rotate: 24, delay: 0.06, duration: 0.9, color: '#3b82f6' },
+  { emoji: '✨', x: 0, y: -140, rotate: 0, delay: 0.02, duration: 0.85, color: '#f59e0b' },
+];
+
+function generateContextualPacketPrompt(convMessages: RichMessage[]): string {
+  const recentTextMsgs = convMessages
+    .filter((m) => !m.isRedPacket && m.mediaType !== 'voice' && !m.viewOnce && m.content.trim())
+    .slice(-8);
+  const lastPacketContent = [...convMessages].reverse().find((m) => m.isRedPacket)?.content;
+
+  const combined = recentTextMsgs.map((m) => m.content.toLowerCase()).join(' ');
+  const pickDifferent = (pool: string[]) => {
+    const filtered = lastPacketContent ? pool.filter((p) => p !== lastPacketContent) : pool;
+    const source = filtered.length > 0 ? filtered : pool;
+    return source[Math.floor(Math.random() * source.length)];
+  };
+
+  if (
+    /(study|exam|cat|class|lecture|library|notes|assignment|revision|test|grade)/.test(combined)
+  ) {
+    return pickDifferent([
+      'Study break verdict: you’ve earned 10 minutes of flirting… I mean, chatting with me.',
+      'Be honest — are we actually studying today or just pretending while texting?',
+      'Cheeky offer: ace your next task and I owe you a serious compliment (or snack).',
+      'Tiny secret: talking to you is way better than revising those notes.',
+    ]);
+  }
+  if (/(food|eat|coffee|tea|snack|lunch|dinner|breakfast|hungry|pizza|fries|cafe)/.test(combined)) {
+    return pickDifferent([
+      'Important question: if I grab the snacks, do I also get your undivided attention?',
+      'Cheeky thought: sharing food with you sounds dangerously fun.',
+      'Plot twist: your taste in snacks might be the second cutest thing about you.',
+      'Quick dare: pick our next imaginary coffee/snack spot in 3 words.',
+    ]);
+  }
+  if (/(music|song|playlist|listen|beat|track|album|artist|vibe|sing)/.test(combined)) {
+    return pickDifferent([
+      'Confession: if I made a playlist for our chat, it’d be way too smooth.',
+      'Drop one song that secretly matches the vibe between us right now.',
+      'Cheeky theory: your music taste is probably as attractive as your banter.',
+    ]);
+  }
+  if (/(sleep|night|tired|awake|late|bed|morning|gm|gn|dream|insomnia)/.test(combined)) {
+    return pickDifferent([
+      'Late-check confession: staying up to text you is definitely a risky habit.',
+      'Cute reminder: don’t let me keep you up too late… unless you want to.',
+      'Cheeky question: am I officially part of your morning or late-night routine now?',
+    ]);
+  }
+  if (/(laugh|funny|joke|haha|lol|lmao|cute|smile|blush|crush|miss|flirt|date)/.test(combined)) {
+    return pickDifferent([
+      'Not to brag, but I’m pretty sure I just made you smile at your screen.',
+      'Cheeky alert: keep bringing energy like that and I might actually blush.',
+      'Okay real talk — how are we this good at banter already?',
+      'Careful, you’re getting dangerously fun to talk to.',
+    ]);
+  }
+  if (/(weekend|party|plan|movie|watch|hang|chill|meet|outside|walk|trip)/.test(combined)) {
+    return pickDifferent([
+      'So… when do we stop talking about plans and let me steal a bit of your time?',
+      'Cheeky pitch: one chill hangout, zero awkwardness, guaranteed laughs. In?',
+      'Plot twist: hanging out with me might beat every other plan you have.',
+    ]);
+  }
+
+  const lastMsg = recentTextMsgs[recentTextMsgs.length - 1];
+  if (lastMsg && lastMsg.content.trim().length >= 4 && lastMsg.content.trim().length <= 42) {
+    const snippet = lastMsg.content.trim().replace(/["]+/g, '');
+    return pickDifferent([
+      `Still thinking about “${snippet}” — you definitely know how to keep this chat interesting.`,
+      `Not gonna lie, “${snippet}” made me grin. Your turn to keep the vibe going.`,
+      `Cute take after “${snippet}”: be honest, are you always this fun to talk to?`,
+    ]);
+  }
+
+  return pickDifferent(RED_PACKET_PROMPTS);
+}
 
 export const ShadowDMsPage: React.FC = () => {
   const { profile, campus } = useAuth();
@@ -88,6 +240,9 @@ export const ShadowDMsPage: React.FC = () => {
   const [isThrowingMsg, setIsThrowingMsg] = useState(false);
   const [sendAsViewOnce, setSendAsViewOnce] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [openReactionMsgId, setOpenReactionMsgId] = useState<string | null>(null);
+  const [openedPacketIds, setOpenedPacketIds] = useState<Record<string, boolean>>({});
+  const [balloonBurstMsgId, setBalloonBurstMsgId] = useState<string | null>(null);
 
   // Notes status bar (empty by default until user posts)
   const [myNote, setMyNote] = useState('');
@@ -145,12 +300,13 @@ export const ShadowDMsPage: React.FC = () => {
       (msgRows || []).forEach((row) => {
         if (!msgByConv[row.conversation_id]) msgByConv[row.conversation_id] = [];
         const isMine = row.sender_id === profile.id;
+        const decoded = decodeDmMeta(row.content || '');
         msgByConv[row.conversation_id].push({
           id: row.id,
           conversationId: row.conversation_id,
           senderId: row.sender_id,
           senderHandle: isMine ? profile.handle : profilesMap[row.sender_id]?.handle || 'Peer',
-          content: row.content,
+          content: decoded.text,
           mediaType: row.media_type,
           mediaUrl: row.media_url || undefined,
           voiceUrl: row.media_type === 'voice' ? row.media_url || undefined : undefined,
@@ -159,9 +315,10 @@ export const ShadowDMsPage: React.FC = () => {
           viewedAt: row.viewed_at,
           readAt: row.read_at,
           createdAt: row.created_at,
-          isRedPacket: row.content.startsWith('[PACKET] '),
+          isRedPacket: decoded.text.startsWith('[PACKET] '),
           packetOpened: false,
-          reactions: [],
+          replyTo: decoded.replyTo,
+          reactions: decoded.reactions,
         });
       });
 
@@ -463,10 +620,11 @@ export const ShadowDMsPage: React.FC = () => {
 
     // Persist directly to Supabase so recipient receives it live (or queue offline!)
     if (isSupabaseConfigured && profile && targetConv?.isSynced) {
+      const baseContent = newMsg.isRedPacket ? `[PACKET] ${newMsg.content}` : newMsg.content;
       const dmPayload = {
         conversation_id: activeConversationId,
         sender_id: profile.id,
-        content: newMsg.isRedPacket ? `[PACKET] ${newMsg.content}` : newMsg.content,
+        content: encodeDmMeta(baseContent, newMsg.reactions || [], newMsg.replyTo),
         media_type: newMsg.mediaType || 'text',
         media_url: newMsg.mediaUrl || newMsg.voiceUrl || null,
         expires_at: newMsg.expiresAt,
@@ -559,7 +717,8 @@ export const ShadowDMsPage: React.FC = () => {
 
   const sendIcebreakerPacket = () => {
     if (!activeConversationId) return;
-    const prompt = RED_PACKET_PROMPTS[Math.floor(Math.random() * RED_PACKET_PROMPTS.length)];
+    const convMsgs = messages[activeConversationId] || [];
+    const prompt = generateContextualPacketPrompt(convMsgs);
     playHapticSound('spark');
     void appendMessage(
       {
@@ -659,20 +818,35 @@ export const ShadowDMsPage: React.FC = () => {
     setIsRecording(false);
   };
 
-  const toggleMsgReaction = (msgId: string, emoji: string) => {
+  const toggleMsgReaction = async (msgId: string, emoji: string) => {
     if (!activeConversationId) return;
+    const convMsgs = messages[activeConversationId] || [];
+    const target = convMsgs.find((m) => m.id === msgId);
+    if (!target) return;
+    // Only the recipient can react to a message
+    if (profile && target.senderId === profile.id) return;
+
+    const curr = target.reactions || [];
+    const nextReactions = curr.includes(emoji) ? curr.filter((e) => e !== emoji) : [...curr, emoji];
+
     playHapticSound('pop');
+    setOpenReactionMsgId(null);
     setMessages((prev) => ({
       ...prev,
-      [activeConversationId]: (prev[activeConversationId] || []).map((m) => {
-        if (m.id !== msgId) return m;
-        const curr = m.reactions || [];
-        return {
-          ...m,
-          reactions: curr.includes(emoji) ? curr.filter((e) => e !== emoji) : [...curr, emoji],
-        };
-      }),
+      [activeConversationId]: (prev[activeConversationId] || []).map((m) =>
+        m.id === msgId ? { ...m, reactions: nextReactions } : m
+      ),
     }));
+
+    if (isSupabaseConfigured) {
+      try {
+        const baseContent = target.isRedPacket ? `[PACKET] ${target.content}` : target.content;
+        const encoded = encodeDmMeta(baseContent, nextReactions, target.replyTo);
+        await supabase.from('messages').update({ content: encoded }).eq('id', msgId);
+      } catch {
+        // keep optimistic local state if update fails
+      }
+    }
   };
 
   useShakeGesture({
@@ -937,103 +1111,223 @@ export const ShadowDMsPage: React.FC = () => {
                           key={msg.id}
                           initial={{ opacity: 0, y: 12, scale: 0.95 }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
-                          className={`group flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                          drag="x"
+                          dragConstraints={{ left: 0, right: 0 }}
+                          dragElastic={{ left: isMine ? 0.45 : 0.08, right: isMine ? 0.08 : 0.45 }}
+                          dragMomentum={false}
+                          onDragEnd={(_, info) => {
+                            if (Math.abs(info.offset.x) >= 48) {
+                              playHapticSound('pop');
+                              setReplyingTo(msg);
+                            }
+                          }}
+                          className={`group flex touch-pan-y flex-col ${
+                            isMine ? 'items-end' : 'items-start'
+                          }`}
                         >
                           {msg.replyTo && (
-                            <div className="mb-1 max-w-[80%] rounded-lg border-l-2 border-[var(--accent-emerald)] bg-[var(--surface-2)] px-2 py-1 text-[10px] text-[var(--muted)]">
-                              Replying to @{msg.replyTo.sender}: {msg.replyTo.text}
+                            <div className="mb-1 max-w-[80%] rounded-lg border-l-2 border-[var(--accent-emerald)] bg-[var(--surface-2)] px-2.5 py-1 text-[10px] text-[var(--muted)]">
+                              <span className="font-bold text-[var(--text)]">
+                                @{msg.replyTo.sender}:
+                              </span>{' '}
+                              <span className="line-clamp-2">{msg.replyTo.text}</span>
                             </div>
                           )}
 
-                          {msg.isRedPacket ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                playHapticSound('spark');
-                                setMessages((prev) => ({
-                                  ...prev,
-                                  [activeConversationId]: (prev[activeConversationId] || []).map(
-                                    (m) => (m.id === msg.id ? { ...m, packetOpened: true } : m)
-                                  ),
-                                }));
-                              }}
-                              className={`max-w-[82%] rounded-2xl p-4 text-left shadow-md ${
-                                msg.packetOpened
-                                  ? 'border border-[var(--accent-crimson)] bg-[var(--surface)] text-[var(--text)]'
-                                  : 'bg-[var(--accent-crimson)] text-white'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 font-mono text-xs font-extrabold">
-                                <Gift size={16} />
-                                {msg.packetOpened
-                                  ? 'Icebreaker Opened!'
-                                  : 'Mystery Packet · Tap to Open'}
+                          <div
+                            className={`relative max-w-[85%] ${
+                              msg.reactions && msg.reactions.length > 0 ? 'mb-2.5' : ''
+                            }`}
+                          >
+                            {msg.isRedPacket ? (
+                              (() => {
+                                const isOpened = Boolean(
+                                  msg.packetOpened || openedPacketIds[msg.id]
+                                );
+                                const isBursting = balloonBurstMsgId === msg.id;
+                                return (
+                                  <div className="relative">
+                                    <AnimatePresence>
+                                      {isBursting && (
+                                        <div
+                                          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden"
+                                          aria-hidden="true"
+                                        >
+                                          {BALLOON_PARTICLES.map((b, idx) => (
+                                            <motion.span
+                                              key={idx}
+                                              initial={{
+                                                opacity: 0,
+                                                scale: 0.4,
+                                                x: 0,
+                                                y: 40,
+                                                rotate: 0,
+                                              }}
+                                              animate={{
+                                                opacity: [0, 1, 1, 0],
+                                                scale: [0.5, 1.25, 1.05, 0.9],
+                                                x: b.x,
+                                                y: b.y,
+                                                rotate: b.rotate,
+                                              }}
+                                              exit={{ opacity: 0 }}
+                                              transition={{
+                                                duration: b.duration,
+                                                delay: b.delay,
+                                                ease: 'easeOut',
+                                              }}
+                                              className="absolute text-3xl sm:text-4xl"
+                                              style={{ color: b.color }}
+                                            >
+                                              {b.emoji}
+                                            </motion.span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </AnimatePresence>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isOpened || isBursting) return;
+                                        playHapticSound('spark');
+                                        setBalloonBurstMsgId(msg.id);
+                                        window.setTimeout(() => {
+                                          setOpenedPacketIds((prev) => ({
+                                            ...prev,
+                                            [msg.id]: true,
+                                          }));
+                                          setMessages((prev) => ({
+                                            ...prev,
+                                            [activeConversationId]: (
+                                              prev[activeConversationId] || []
+                                            ).map((m) =>
+                                              m.id === msg.id ? { ...m, packetOpened: true } : m
+                                            ),
+                                          }));
+                                        }, 380);
+                                        window.setTimeout(() => {
+                                          setBalloonBurstMsgId((curr) =>
+                                            curr === msg.id ? null : curr
+                                          );
+                                        }, 1500);
+                                      }}
+                                      className={`w-full rounded-2xl p-4 text-left shadow-md transition-transform ${
+                                        isOpened
+                                          ? 'border border-[var(--accent-crimson)] bg-[var(--surface)] text-[var(--text)]'
+                                          : 'bg-[var(--accent-crimson)] text-white active:scale-95'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2 font-mono text-xs font-extrabold">
+                                        <Gift size={16} />
+                                        {isOpened
+                                          ? 'Mystery Packet Opened!'
+                                          : isBursting
+                                            ? 'Popping...'
+                                            : 'Mystery Packet · Tap to Open'}
+                                      </div>
+                                      {isOpened && (
+                                        <motion.p
+                                          initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                                          transition={{ duration: 0.28 }}
+                                          className="mt-2 text-xs leading-relaxed"
+                                        >
+                                          {displayContent}
+                                        </motion.p>
+                                      )}
+                                    </button>
+                                  </div>
+                                );
+                              })()
+                            ) : msg.viewOnce && !msg.viewedAt ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  playHapticSound('snap');
+                                  const viewedAt = new Date().toISOString();
+                                  if (isSupabaseConfigured && activeConversation.isSynced) {
+                                    await supabase
+                                      .from('messages')
+                                      .update({ viewed_at: viewedAt })
+                                      .eq('id', msg.id);
+                                  }
+                                  setMessages((prev) => ({
+                                    ...prev,
+                                    [activeConversationId]: (prev[activeConversationId] || []).map(
+                                      (m) => (m.id === msg.id ? { ...m, viewedAt } : m)
+                                    ),
+                                  }));
+                                }}
+                                className="inline-flex items-center gap-2 rounded-2xl bg-[var(--accent-amber)] px-4 py-2.5 font-mono text-xs font-extrabold text-neutral-950"
+                              >
+                                <Eye size={14} /> Tap to View-Once Snap
+                              </button>
+                            ) : msg.mediaType === 'voice' ? (
+                              <div
+                                className={`flex max-w-[260px] flex-col gap-1.5 rounded-2xl px-3 py-2.5 ${
+                                  isMine
+                                    ? 'bg-[var(--accent-teal)] text-white'
+                                    : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2 font-mono text-[10px] font-bold">
+                                  <span>Voice Note</span>
+                                  {msg.voiceDurationSec ? (
+                                    <span>0:{String(msg.voiceDurationSec).padStart(2, '0')}</span>
+                                  ) : null}
+                                </div>
+                                {msg.voiceUrl || msg.mediaUrl ? (
+                                  <audio
+                                    src={msg.voiceUrl || msg.mediaUrl}
+                                    controls
+                                    preload="metadata"
+                                    className="h-8 w-full min-w-[200px]"
+                                  />
+                                ) : (
+                                  <span className="font-mono text-[10px] opacity-80">
+                                    Audio unavailable
+                                  </span>
+                                )}
                               </div>
-                              {msg.packetOpened && (
-                                <p className="mt-2 text-xs leading-relaxed">{displayContent}</p>
-                              )}
-                            </button>
-                          ) : msg.viewOnce && !msg.viewedAt ? (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                playHapticSound('snap');
-                                const viewedAt = new Date().toISOString();
-                                if (isSupabaseConfigured && activeConversation.isSynced) {
-                                  await supabase
-                                    .from('messages')
-                                    .update({ viewed_at: viewedAt })
-                                    .eq('id', msg.id);
-                                }
-                                setMessages((prev) => ({
-                                  ...prev,
-                                  [activeConversationId]: (prev[activeConversationId] || []).map(
-                                    (m) => (m.id === msg.id ? { ...m, viewedAt } : m)
-                                  ),
-                                }));
-                              }}
-                              className="inline-flex items-center gap-2 rounded-2xl bg-[var(--accent-amber)] px-4 py-2.5 font-mono text-xs font-extrabold text-neutral-950"
-                            >
-                              <Eye size={14} /> Tap to View-Once Snap
-                            </button>
-                          ) : msg.mediaType === 'voice' ? (
-                            <div
-                              className={`flex max-w-[260px] flex-col gap-1.5 rounded-2xl px-3 py-2.5 ${
-                                isMine
-                                  ? 'bg-[var(--accent-teal)] text-white'
-                                  : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2 font-mono text-[10px] font-bold">
-                                <span>Voice Note</span>
-                                {msg.voiceDurationSec ? (
-                                  <span>0:{String(msg.voiceDurationSec).padStart(2, '0')}</span>
-                                ) : null}
+                            ) : (
+                              <div
+                                className={`rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-sm ${
+                                  isMine
+                                    ? 'rounded-br-sm bg-[var(--accent-teal)] font-semibold text-white'
+                                    : 'rounded-bl-sm border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
+                                }`}
+                              >
+                                {displayContent}
                               </div>
-                              {msg.voiceUrl || msg.mediaUrl ? (
-                                <audio
-                                  src={msg.voiceUrl || msg.mediaUrl}
-                                  controls
-                                  preload="metadata"
-                                  className="h-8 w-full min-w-[200px]"
-                                />
-                              ) : (
-                                <span className="font-mono text-[10px] opacity-80">
-                                  Audio unavailable
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <div
-                              className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-sm ${
-                                isMine
-                                  ? 'rounded-br-sm bg-[var(--accent-teal)] font-semibold text-white'
-                                  : 'rounded-bl-sm border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
-                              }`}
-                            >
-                              {displayContent}
-                            </div>
-                          )}
+                            )}
+
+                            {msg.reactions && msg.reactions.length > 0 && (
+                              <div
+                                className={`absolute -bottom-2.5 z-10 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 shadow-sm ${
+                                  isMine ? 'left-2' : 'right-2'
+                                }`}
+                              >
+                                {msg.reactions.map((e) =>
+                                  isMine ? (
+                                    <span key={e} className="text-[11px] leading-none">
+                                      {e}
+                                    </span>
+                                  ) : (
+                                    <button
+                                      key={e}
+                                      type="button"
+                                      onClick={() => void toggleMsgReaction(msg.id, e)}
+                                      className="text-[11px] leading-none transition-transform hover:scale-125"
+                                      title="Toggle reaction"
+                                    >
+                                      {e}
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                            )}
+                          </div>
 
                           <div className="mt-1 flex flex-nowrap items-center gap-2 font-mono text-[10px] text-[var(--muted)]">
                             <span>{formatRelativeTime(msg.createdAt)}</span>
@@ -1068,33 +1362,41 @@ export const ShadowDMsPage: React.FC = () => {
                             >
                               <Reply size={11} /> Reply
                             </button>
-                            <div className="hidden items-center gap-1 group-hover:flex">
-                              {QUICK_REACTIONS.map((emoji) => (
+                            {!isMine && (
+                              <>
                                 <button
-                                  key={emoji}
                                   type="button"
-                                  onClick={() => toggleMsgReaction(msg.id, emoji)}
+                                  onClick={() =>
+                                    setOpenReactionMsgId((prev) =>
+                                      prev === msg.id ? null : msg.id
+                                    )
+                                  }
+                                  className="inline-flex shrink-0 items-center gap-0.5 hover:text-[var(--text)]"
+                                  aria-label="React to message"
                                 >
-                                  {emoji}
+                                  <Smile size={12} />
                                 </button>
-                              ))}
-                            </div>
+                                <div
+                                  className={`${
+                                    openReactionMsgId === msg.id
+                                      ? 'flex'
+                                      : 'hidden sm:group-hover:flex'
+                                  } items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 shadow-sm`}
+                                >
+                                  {QUICK_REACTIONS.map((emoji) => (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      onClick={() => void toggleMsgReaction(msg.id, emoji)}
+                                      className="text-xs transition-transform hover:scale-125"
+                                    >
+                                      {emoji}
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
+                            )}
                           </div>
-
-                          {msg.reactions && msg.reactions.length > 0 && (
-                            <div className="mt-1 flex gap-1">
-                              {msg.reactions.map((e) => (
-                                <button
-                                  key={e}
-                                  type="button"
-                                  onClick={() => toggleMsgReaction(msg.id, e)}
-                                  className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px]"
-                                >
-                                  {e}
-                                </button>
-                              ))}
-                            </div>
-                          )}
                         </motion.div>
                       );
                     })}

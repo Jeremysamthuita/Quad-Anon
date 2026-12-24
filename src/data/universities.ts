@@ -116,7 +116,17 @@ export const DEFAULT_UNIVERSITIES: University[] = [
     allowedEmailDomains: ['dkut.ac.ke'],
     isActive: true,
   },
+  {
+    id: '00000000-0000-4000-8000-000000000001',
+    name: 'Other / Non-Student (Public Community)',
+    shortCode: 'PUBLIC',
+    county: 'All Regions',
+    allowedEmailDomains: [],
+    isActive: true,
+  },
 ];
+
+const PUBLIC_COMMUNITY_ENTRY = DEFAULT_UNIVERSITIES[DEFAULT_UNIVERSITIES.length - 1];
 
 export async function fetchUniversities(): Promise<University[]> {
   if (!isSupabaseConfigured) {
@@ -132,8 +142,7 @@ export async function fetchUniversities(): Promise<University[]> {
 
     if (error) throw error;
 
-    // Only return rows that really exist, so every ID is valid when saving a profile
-    return (data ?? []).map((row) => ({
+    const list: University[] = (data ?? []).map((row) => ({
       id: row.id,
       name: row.name,
       shortCode: row.short_code,
@@ -141,8 +150,16 @@ export async function fetchUniversities(): Promise<University[]> {
       allowedEmailDomains: row.allowed_email_domains ?? [],
       isActive: row.is_active,
     }));
+
+    const hasPublic = list.some(
+      (u) => u.shortCode.toUpperCase() === 'PUBLIC' || u.id === PUBLIC_COMMUNITY_ENTRY.id
+    );
+    if (!hasPublic) {
+      list.push(PUBLIC_COMMUNITY_ENTRY);
+    }
+    return list;
   } catch (err) {
     console.warn('Failed to load universities:', err);
-    return [];
+    return [PUBLIC_COMMUNITY_ENTRY];
   }
 }

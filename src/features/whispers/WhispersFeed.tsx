@@ -104,7 +104,25 @@ export const WhispersFeed: React.FC = () => {
   const [selectedBackdrop, setSelectedBackdrop] = useState(SOLID_BACKDROPS[0].class);
   const [selectedDuration, setSelectedDuration] = useState<'snap' | '1h' | '24h' | '1w'>('24h');
   const [mediaPreviewUrl, setMediaPreviewUrl] = useState<string>('');
+  const [mediaKind, setMediaKind] = useState<'image' | 'video'>('image');
   const [isThrowing, setIsThrowing] = useState(false);
+
+  const handleMediaFileSelect = (file: File | undefined) => {
+    if (!file) return;
+    const isVid = file.type.startsWith('video/');
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('File is too large (max 10 MB for cross-device sharing).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        setMediaKind(isVid ? 'video' : 'image');
+        setMediaPreviewUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   // Voice recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -132,6 +150,7 @@ export const WhispersFeed: React.FC = () => {
   const [storyIndex, setStoryIndex] = useState<number | null>(null);
   const [storyPaused, setStoryPaused] = useState(false);
   const storyVoiceRef = useRef<HTMLAudioElement | null>(null);
+  const storyVideoRef = useRef<HTMLVideoElement | null>(null);
   const [storyProgress, setStoryProgress] = useState(0);
   const [storyReplyText, setStoryReplyText] = useState('');
   const [storyMuted, setStoryMuted] = useState(false);
@@ -352,14 +371,17 @@ export const WhispersFeed: React.FC = () => {
     setStoryPaused(false);
   }, [storyIndex]);
 
-  // Pause/resume story voice note audio when story is paused/held
+  // Pause/resume story voice note & video when story is paused/held
   useEffect(() => {
     const el = storyVoiceRef.current;
-    if (!el) return;
-    if (storyPaused) {
-      el.pause();
-    } else if (storyIndex !== null) {
-      el.play().catch(() => {});
+    if (el) {
+      if (storyPaused) el.pause();
+      else if (storyIndex !== null) el.play().catch(() => {});
+    }
+    const vid = storyVideoRef.current;
+    if (vid) {
+      if (storyPaused) vid.pause();
+      else if (storyIndex !== null) vid.play().catch(() => {});
     }
   }, [storyPaused, storyIndex]);
 
@@ -468,13 +490,13 @@ export const WhispersFeed: React.FC = () => {
   };
 
   const handleToggleReaction = async (whisperId: string, reactionType: ReactionType) => {
+    const targetWhisper = whispers.find((w) => w.id === whisperId);
+    const prevReaction: ReactionType | null = targetWhisper?.userReaction ?? null;
     playHapticSound('vote');
     recordAction();
-    let prevReaction: ReactionType | null = null;
     setWhispers((prev) =>
       prev.map((w) => {
         if (w.id !== whisperId) return w;
-        prevReaction = w.userReaction ?? null;
         const nextReactions = { ...w.reactions };
         let nextUserReaction: ReactionType | null = null;
         if (prevReaction === reactionType) {
@@ -539,6 +561,8 @@ export const WhispersFeed: React.FC = () => {
       .map((t) => t.trim().replace(/^#/, ''))
       .filter(Boolean);
 
+    const isVideoUpload =
+      whisperFormat !== 'voice' && mediaKind === 'video' && Boolean(mediaPreviewUrl);
     const dbTags = [
       ...userTags,
       ...(audience === 'close_circle' ? ['close_circle'] : []),
@@ -546,6 +570,7 @@ export const WhispersFeed: React.FC = () => {
       ...(composerMode === 'story' ? ['story_drop'] : ['whisper_drop']),
       ...(whisperFormat === 'note' ? ['note_card'] : []),
       ...(whisperFormat === 'voice' ? ['voice_drop', `fx:${voiceEffect}`] : []),
+      ...(isVideoUpload ? ['video_drop'] : []),
     ];
 
     const expiresAt = new Date(Date.now() + durationMs).toISOString();
@@ -560,7 +585,7 @@ export const WhispersFeed: React.FC = () => {
       author_id: profile?.id || '',
       caption: finalCaption,
       media_url: mediaUrl,
-      media_type: 'image' as const,
+      media_type: (isVideoUpload ? 'video' : 'image') as 'video' | 'image',
       tags: dbTags,
       expires_at: expiresAt,
     };
@@ -746,12 +771,14 @@ export const WhispersFeed: React.FC = () => {
   };
 
   useShakeGesture({
-    enabled: true,
+    enabled: isCreateOpen,
     onShake: () => {
-      if (isCreateOpen && (caption.trim() || recordSeconds > 0)) {
+      const canShare =
+        whisperFormat === 'voice'
+          ? recordSeconds > 0 || Boolean(voiceBlobUrl) || Boolean(caption.trim())
+          : Boolean(caption.trim() || mediaPreviewUrl);
+      if (canShare) {
         void publishWhisper(true);
-      } else if (visibleWhispers.length > 0) {
-        void handleShareWhisper(visibleWhispers[0]);
       }
     },
   });
@@ -1146,6 +1173,17 @@ export const WhispersFeed: React.FC = () => {
                         />
                       )}
                     </div>
+                  ) : whisper.mediaType === 'video' ||
+                    whisper.mediaUrl?.startsWith('data:video/') ? (
+                    <div className="relative overflow-hidden bg-neutral-950">
+                      <video
+                        src={whisper.mediaUrl}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="max-h-[420px] w-full object-contain"
+                      />
+                    </div>
                   ) : (
                     <div className="relative aspect-[16/10] overflow-hidden bg-neutral-950">
                       <img
@@ -1348,13 +1386,26 @@ export const WhispersFeed: React.FC = () => {
                     onPointerCancel={() => setStoryPaused(false)}
                     className="w-full max-w-md select-none space-y-3 overflow-hidden rounded-3xl bg-neutral-900 pb-4"
                   >
-                    {activeStory.mediaUrl && (
-                      <img
-                        src={activeStory.mediaUrl}
-                        alt={parsedStory.cleanCaption || 'Story media'}
-                        className="max-h-[54vh] w-full object-cover"
-                      />
-                    )}
+                    {activeStory.mediaUrl &&
+                      (activeStory.mediaType === 'video' ||
+                      activeStory.mediaUrl.startsWith('data:video/') ? (
+                        <video
+                          ref={storyVideoRef}
+                          key={activeStory.id}
+                          src={activeStory.mediaUrl}
+                          autoPlay
+                          controls
+                          playsInline
+                          muted={storyMuted}
+                          className="max-h-[54vh] w-full bg-black object-contain"
+                        />
+                      ) : (
+                        <img
+                          src={activeStory.mediaUrl}
+                          alt={parsedStory.cleanCaption || 'Story media'}
+                          className="max-h-[54vh] w-full object-cover"
+                        />
+                      ))}
                     {activeStory.voiceUrl && (
                       <div className="px-4 pt-3">
                         <audio
@@ -1485,18 +1536,19 @@ export const WhispersFeed: React.FC = () => {
           </div>
 
           {composerMode === 'whisper' ? (
-            /* ── WHISPER SHARE BOX (Text Note | Audio / Voice + optional photo) ── */
+            /* ── WHISPER SHARE BOX (Text Note | Photo / Video | Audio / Voice) ── */
             <>
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
                 {[
                   { id: 'note', label: 'Text Note' },
+                  { id: 'photo', label: 'Photo / Video' },
                   { id: 'voice', label: 'Audio / Voice' },
                 ].map((f) => (
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => setWhisperFormat(f.id as 'note' | 'voice')}
-                    className={`min-h-[34px] rounded-lg font-mono text-xs font-bold whitespace-nowrap ${
+                    onClick={() => setWhisperFormat(f.id as 'note' | 'photo' | 'voice')}
+                    className={`min-h-[34px] rounded-lg font-mono text-[11px] font-bold whitespace-nowrap ${
                       whisperFormat === f.id
                         ? 'bg-[var(--accent-coral)] text-white'
                         : 'text-[var(--muted)]'
@@ -1507,7 +1559,44 @@ export const WhispersFeed: React.FC = () => {
                 ))}
               </div>
 
-              {whisperFormat === 'note' ? (
+              {whisperFormat === 'photo' ? (
+                <div className="space-y-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*,video/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleMediaFileSelect(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex min-h-[40px] w-full items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg)] p-2 font-mono text-xs text-[var(--muted)]"
+                  >
+                    {mediaPreviewUrl
+                      ? `${mediaKind === 'video' ? 'Video' : 'Photo'} selected — tap to change`
+                      : 'Pick a photo or video from device'}
+                  </button>
+                  {mediaPreviewUrl &&
+                    (mediaKind === 'video' ? (
+                      <video
+                        src={mediaPreviewUrl}
+                        controls
+                        playsInline
+                        className="max-h-48 w-full rounded-xl bg-black object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={mediaPreviewUrl}
+                        alt="Selected preview"
+                        className="max-h-48 w-full rounded-xl object-cover"
+                      />
+                    ))}
+                </div>
+              ) : whisperFormat === 'note' ? (
                 <div>
                   <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
                     Card Color
@@ -1610,16 +1699,16 @@ export const WhispersFeed: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Optional photo for voice whisper */}
+                  {/* Optional photo/video for voice whisper */}
                   <div>
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/*,video/*"
                       className="hidden"
                       onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) setMediaPreviewUrl(URL.createObjectURL(file));
+                        handleMediaFileSelect(e.target.files?.[0]);
+                        e.target.value = '';
                       }}
                     />
                     <button
@@ -1628,8 +1717,8 @@ export const WhispersFeed: React.FC = () => {
                       className="flex min-h-[34px] w-full items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg)] p-1.5 font-mono text-[11px] text-[var(--muted)]"
                     >
                       {mediaPreviewUrl
-                        ? 'Optional photo attached — tap to change'
-                        : 'Optional: Attach a picture'}
+                        ? `Optional ${mediaKind} attached — tap to change`
+                        : 'Optional: Attach a picture or video'}
                     </button>
                   </div>
                 </div>
@@ -1659,15 +1748,15 @@ export const WhispersFeed: React.FC = () => {
               </div>
 
               {whisperFormat === 'photo' && (
-                <div>
+                <div className="space-y-2">
                   <input
                     ref={fileInputRef}
                     type="file"
                     accept="image/*,video/*"
                     className="hidden"
                     onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) setMediaPreviewUrl(URL.createObjectURL(file));
+                      handleMediaFileSelect(e.target.files?.[0]);
+                      e.target.value = '';
                     }}
                   />
                   <button
@@ -1676,9 +1765,24 @@ export const WhispersFeed: React.FC = () => {
                     className="flex min-h-[40px] w-full items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg)] p-2 font-mono text-xs text-[var(--muted)]"
                   >
                     {mediaPreviewUrl
-                      ? 'Media selected — tap to change'
+                      ? `${mediaKind === 'video' ? 'Video' : 'Photo'} selected — tap to change`
                       : 'Pick a photo or video from device'}
                   </button>
+                  {mediaPreviewUrl &&
+                    (mediaKind === 'video' ? (
+                      <video
+                        src={mediaPreviewUrl}
+                        controls
+                        playsInline
+                        className="max-h-48 w-full rounded-xl bg-black object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={mediaPreviewUrl}
+                        alt="Selected preview"
+                        className="max-h-48 w-full rounded-xl object-cover"
+                      />
+                    ))}
                 </div>
               )}
 
@@ -1834,15 +1938,11 @@ export const WhispersFeed: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex justify-between gap-2 pt-2">
-            <button
-              type="button"
-              disabled={whisperFormat !== 'voice' && !caption.trim()}
-              onClick={() => void publishWhisper(true)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--accent-coral)] px-3.5 font-mono text-xs font-bold text-[var(--accent-coral)] disabled:opacity-40"
-            >
-              <Smartphone size={14} /> Throw
-            </button>
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[var(--muted)]">
+              <Smartphone size={13} className="text-[var(--accent-coral)]" />
+              Shake phone to share
+            </span>
             <button
               type="submit"
               disabled={whisperFormat !== 'voice' && !caption.trim()}

@@ -75,8 +75,38 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+let audioUnlockInstalled = false;
+
+export function installAudioUnlock(): void {
+  if (typeof window === 'undefined' || audioUnlockInstalled) return;
+  audioUnlockInstalled = true;
+  const unlock = () => {
+    try {
+      const ctx = getAudioContext();
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+    } catch {
+      // ignore autoplay restriction errors
+    }
+  };
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
+  window.addEventListener('touchstart', unlock, { passive: true });
+}
+
 export type SoundType =
-  'click' | 'pop' | 'snap' | 'send' | 'vote' | 'badge' | 'whisper' | 'dm' | 'spark' | 'throw';
+  | 'click'
+  | 'pop'
+  | 'snap'
+  | 'send'
+  | 'vote'
+  | 'badge'
+  | 'whisper'
+  | 'dm'
+  | 'spark'
+  | 'throw'
+  | 'notify';
 
 export function playHapticSound(type: SoundType, force = false) {
   if (!force && !isSoundEnabled()) return;
@@ -153,15 +183,25 @@ export function playHapticSound(type: SoundType, force = false) {
     gain.connect(ctx.destination);
 
     if (type === 'dm') {
-      // Very quiet, warm droplet blip for Shadow DMs
+      // Clear, warm droplet blip for Shadow DMs
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(480, now);
-      osc.frequency.exponentialRampToValueAtTime(760, now + 0.09);
-      gain.gain.setValueAtTime(0.0005, now);
-      gain.gain.linearRampToValueAtTime(0.036, now + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(840, now + 0.09);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.095, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
       osc.start(now);
-      osc.stop(now + 0.15);
+      osc.stop(now + 0.21);
+    } else if (type === 'notify') {
+      // Crisp two-tone web notification alert chime (audible even in browser tabs)
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(659.25, now);
+      osc.frequency.setValueAtTime(987.77, now + 0.09);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.12, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      osc.start(now);
+      osc.stop(now + 0.36);
     } else if (type === 'click') {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(460, now);
@@ -198,17 +238,17 @@ export function playHapticSound(type: SoundType, force = false) {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(500, now);
       osc.frequency.exponentialRampToValueAtTime(920, now + 0.09);
-      gain.gain.setValueAtTime(0.038, now);
-      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.11);
+      gain.gain.setValueAtTime(0.085, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.13);
       osc.start(now);
-      osc.stop(now + 0.12);
+      osc.stop(now + 0.14);
     } else if (type === 'badge') {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(783.99, now);
-      gain.gain.setValueAtTime(0.03, now);
-      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.14);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.2);
       osc.start(now);
-      osc.stop(now + 0.15);
+      osc.stop(now + 0.22);
     }
   } catch (error) {
     if (import.meta.env.DEV) {

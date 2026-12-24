@@ -373,13 +373,13 @@ export const QuadFeed: React.FC = () => {
   });
 
   const handleToggleReaction = async (postId: string, reactionType: ReactionType) => {
+    const targetPost = posts.find((p) => p.id === postId);
+    const prevReaction: ReactionType | null = targetPost?.userReaction ?? null;
     playHapticSound('vote');
     recordAction();
-    let prevReaction: ReactionType | null = null;
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id !== postId) return p;
-        prevReaction = p.userReaction ?? null;
         const nextReactions = { ...p.reactions };
         let nextUserReaction: ReactionType | null = null;
         if (prevReaction === reactionType) {

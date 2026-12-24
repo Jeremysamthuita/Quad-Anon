@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, Link, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Volume2, VolumeX, Radio } from 'lucide-react';
@@ -10,7 +10,7 @@ import { IconTooltip } from './IconTooltip';
 import { StreakBadge } from './StreakBadge';
 import { OfflineStatusPill } from './OfflineStatusPill';
 import { useAuth } from '../features/auth/AuthContext';
-import { useSoundSettings, playHapticSound } from '../utils/sound';
+import { useSoundSettings, playHapticSound, installAudioUnlock } from '../utils/sound';
 import { useProximity } from '../features/proximity/ProximityContext';
 import { ProximityModal, ProximitySparkToast } from '../features/proximity/ProximityModal';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
@@ -115,6 +115,11 @@ export const AppLayout: React.FC = () => {
     !profile || location.pathname === '/create-profile' || location.pathname === '/delete-account';
 
   const [navBadges, setNavBadges] = useState<Record<string, number>>({});
+  const prevBadgesRef = useRef<Record<string, number> | null>(null);
+
+  useEffect(() => {
+    installAudioUnlock();
+  }, []);
 
   useEffect(() => {
     if (hideShell || !profile) return;
@@ -137,7 +142,6 @@ export const AppLayout: React.FC = () => {
     if (hideShell || !isSupabaseConfigured || !profile) return;
 
     const refreshBadges = async () => {
-      if (document.visibilityState !== 'visible') return;
       try {
         const nowIso = new Date().toISOString();
         const { data: myMemberships } = await supabase
@@ -192,13 +196,29 @@ export const AppLayout: React.FC = () => {
                 .gt('created_at', getSeenTimestamp('library')),
         ]);
 
-        setNavBadges({
+        const nextBadges: Record<string, number> = {
           '/dms': unreadDms,
           '/whispers': onWhispers ? 0 : wRes.count || 0,
           '/quad': onQuad ? 0 : qRes.count || 0,
           '/radar': onRadar ? 0 : rRes.count || 0,
           '/library': onLibrary ? 0 : lRes.count || 0,
-        });
+        };
+
+        if (prevBadgesRef.current) {
+          const prev = prevBadgesRef.current;
+          const dmIncreased = nextBadges['/dms'] > (prev['/dms'] || 0);
+          const otherIncreased = ['/whispers', '/quad', '/radar', '/library'].some(
+            (key) => nextBadges[key] > (prev[key] || 0)
+          );
+          if (dmIncreased) {
+            playHapticSound('dm');
+          } else if (otherIncreased) {
+            playHapticSound('notify');
+          }
+        }
+        prevBadgesRef.current = nextBadges;
+
+        setNavBadges(nextBadges);
       } catch {
         // ignore transient badge polling failures
       }
@@ -264,7 +284,7 @@ export const AppLayout: React.FC = () => {
               <span className="truncate text-[10px] text-[var(--muted)]">{campus.name}</span>
             </div>
 
-            <span className="hidden truncate font-mono text-[10px] font-extrabold text-[var(--accent-blue)] min-[420px]:inline sm:hidden">
+            <span className="inline truncate font-mono text-[10px] font-extrabold text-[var(--accent-blue)] sm:hidden">
               {campus.shortCode}
             </span>
           </div>

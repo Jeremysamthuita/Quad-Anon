@@ -302,9 +302,21 @@ export const CreateProfilePage: React.FC = () => {
                   <p className="text-sm font-semibold text-[var(--text)]">
                     No campus matches found
                   </p>
-                  <p className="text-xs text-[var(--muted)] mt-1">
-                    Try searching by university abbreviation (e.g. UON, CUK, KU, JKUAT)
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    Not a university student or your school isn&apos;t listed?
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pub =
+                        institutions.find((u) => u.shortCode.toUpperCase() === 'PUBLIC') ||
+                        DEFAULT_UNIVERSITIES[DEFAULT_UNIVERSITIES.length - 1];
+                      setInstitution(pub);
+                    }}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--primary)] px-4 py-2 font-mono text-xs font-bold text-white"
+                  >
+                    Join as Other / Non-Student (Public)
+                  </button>
                 </div>
               ) : (
                 filteredUniversities.map((entry) => {

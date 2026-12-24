@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CampusIssue, IssueCategory } from '../../types';
 import { useAuth } from '../auth/AuthContext';
+import { DEFAULT_UNIVERSITIES, fetchUniversities } from '../../data/universities';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { triggerExpiredCleanup } from '../../lib/profiles';
 import { EmptyState } from '../../components/EmptyState';
@@ -35,9 +36,10 @@ type TimeWindow = 'weekly' | 'monthly';
 
 interface RadarPulseItem {
   id: string;
-  source: 'whisper' | 'quad';
   category: RadarPulseCategory;
-  text: string;
+  topic: string;
+  summary: string;
+  campusName: string;
   matchedKeywords: string[];
   createdAt: string;
   expiresAt?: string;
@@ -57,6 +59,110 @@ const KEYWORD_RULES: Record<RadarPulseCategory, RegExp[]> = {
     /\b(\d+(\.\d+)?\s*\/\s*(5|10)|stars?|rate|rating|review|score|out of (5|10)|mid|solid|peak|10\/10|5\/5|0\/10|1\/10)\b/i,
   ],
 };
+
+const TOPIC_RULES: Array<{ topic: string; regex: RegExp }> = [
+  { topic: 'Wi-Fi & Network', regex: /\b(wifi|wi-fi|internet|network|data|signal|router)\b/i },
+  {
+    topic: 'Water & Sanitation',
+    regex: /\b(water|leak|leaking|toilet|shower|washroom|drain|smell|dirty|clean)\b/i,
+  },
+  {
+    topic: 'Power & Lighting',
+    regex: /\b(power|blackout|electricity|outage|lights?|dark|generator)\b/i,
+  },
+  {
+    topic: 'Academics & Exams',
+    regex: /\b(exam|cat|class|lecture|lecturer|marks|grade|notes|library|assignment|study|unit)\b/i,
+  },
+  {
+    topic: 'Hostels & Housing',
+    regex: /\b(hostel|room|dorm|bed|noise|noisy|water|rent|security)\b/i,
+  },
+  {
+    topic: 'Finance & Fees',
+    regex: /\b(fees?|helb|money|expensive|refund|portal|finance|bursar|payment|charge)\b/i,
+  },
+  {
+    topic: 'Catering & Food',
+    regex: /\b(food|mess|canteen|cafeteria|lunch|dinner|breakfast|queue|coffee|snack)\b/i,
+  },
+  {
+    topic: 'Security & Safety',
+    regex: /\b(security|guard|safe|safety|theft|stolen|gate|harass|unsafe)\b/i,
+  },
+  {
+    topic: 'Admin & Services',
+    regex: /\b(admin|office|staff|rude|delay|delayed|registrar|id card|system|strike|portal)\b/i,
+  },
+];
+
+function stripInternalMarkers(raw: string): string {
+  return raw
+    .replace(/\n\[\[RX:[\s\S]*?\]\]/g, '')
+    .replace(/\n\[\[REPLY:[\s\S]*?\]\]/g, '')
+    .replace(/\n\[\[QUAD_META:[\s\S]*?\]\]/g, '')
+    .replace(/\n\[\[SONG:[\s\S]*?\]\]/g, '')
+    .replace(/^\[PACKET\]\s*/i, '')
+    .trim();
+}
+
+function detectTopic(text: string): string {
+  for (const rule of TOPIC_RULES) {
+    if (rule.regex.test(text)) return rule.topic;
+  }
+  return 'General Campus';
+}
+
+function distillPhrase(rawText: string): string {
+  let s = rawText
+    .replace(/@[\w.]+/g, '')
+    .replace(/\b[\w.-]+@[\w.-]+\.\w+\b/g, '')
+    .replace(/\b\+?\d[\d\s-]{7,}\b/g, '')
+    .replace(/[!?.,;:"'()[\]{}]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+  s = s
+    .replace(
+      /^(i hate how|i hate that|i hate when|i hate|it is annoying that|it's annoying that|its annoying that|i am tired of|i'm tired of|im tired of|why are|why is|why do|can we talk about|the fact that|honestly|literally|seriously|please fix|we need to fix|love how|i love how|i love that|i love|great that|amazing that|shout out to|shoutout to|i suggest|suggest that|we should|they should)\s+/i,
+      ''
+    )
+    .replace(
+      /\b(always|really|literally|honestly|seriously|actually|very|super|so|just|totally|forever)\b/g,
+      ' '
+    )
+    .replace(/\b(are|is|were|was)\s+(?=[a-z]+ing\b)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const words = s.split(' ').filter(Boolean);
+  if (words.length > 10) {
+    return words.slice(0, 10).join(' ');
+  }
+  return s;
+}
+
+function summarizeSignal(
+  category: RadarPulseCategory,
+  cleanText: string,
+  topic: string,
+  campusShortCode: string
+): string {
+  const distilled = distillPhrase(cleanText);
+  const core = distilled.length >= 3 ? distilled : topic.toLowerCase();
+  const uni = campusShortCode.toLowerCase();
+  switch (category) {
+    case 'complaint':
+      return `Complaint about ${core}. From ${uni}.`;
+    case 'suggestion':
+      return `Suggestion about ${core}. From ${uni}.`;
+    case 'compliment':
+      return `Compliment about ${core}. From ${uni}.`;
+    case 'rating':
+      return `Rating about ${core}. From ${uni}.`;
+  }
+}
 
 function classifyContent(text: string): { category: RadarPulseCategory; matches: string[] } | null {
   const clean = text.trim();
@@ -145,21 +251,37 @@ export const RadarDashboard: React.FC = () => {
       const nowIso = new Date().toISOString();
       const thirtyDaysAgoIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
-      const [whispersRes, postsRes, issuesRes, upvotesRes] = await Promise.all([
+      const [
+        whispersRes,
+        postsRes,
+        messagesRes,
+        convsRes,
+        issuesRes,
+        upvotesRes,
+        liveUniversities,
+      ] = await Promise.all([
         supabase
           .from('whispers')
-          .select('id, caption, created_at, expires_at')
+          .select('id, university_id, author_id, caption, created_at, expires_at')
           .gt('expires_at', nowIso)
           .gte('created_at', thirtyDaysAgoIso)
           .order('created_at', { ascending: false })
           .limit(200),
         supabase
           .from('posts')
-          .select('id, content_text, created_at, expires_at')
+          .select('id, university_id, author_id, content_text, created_at, expires_at')
           .gt('expires_at', nowIso)
           .gte('created_at', thirtyDaysAgoIso)
           .order('created_at', { ascending: false })
           .limit(200),
+        supabase
+          .from('messages')
+          .select('id, conversation_id, sender_id, content, created_at, expires_at')
+          .gt('expires_at', nowIso)
+          .gte('created_at', thirtyDaysAgoIso)
+          .order('created_at', { ascending: false })
+          .limit(200),
+        supabase.from('conversations').select('id, university_id').limit(200),
         supabase
           .from('issues')
           .select(
@@ -170,44 +292,118 @@ export const RadarDashboard: React.FC = () => {
           .order('created_at', { ascending: false })
           .limit(100),
         supabase.from('issue_upvotes').select('issue_id').eq('user_id', profile.id),
+        fetchUniversities(),
       ]);
 
+      const allUniversities = [...(liveUniversities || [])];
+      DEFAULT_UNIVERSITIES.forEach((def) => {
+        if (!allUniversities.some((u) => u.id === def.id)) {
+          allUniversities.push(def);
+        }
+      });
+
+      // Look up each account's university_id strictly internally — never store or show user IDs
+      const accountIds = Array.from(
+        new Set(
+          [
+            ...(whispersRes.data || []).map((w) => w.author_id),
+            ...(postsRes.data || []).map((p) => p.author_id),
+            ...(messagesRes.data || []).map((m) => m.sender_id),
+          ].filter((id): id is string => Boolean(id))
+        )
+      );
+      const userCampusMap = new Map<string, string>();
+      if (accountIds.length > 0) {
+        const { data: profileRows } = await supabase
+          .from('profiles')
+          .select('id, university_id')
+          .in('id', accountIds);
+        (profileRows || []).forEach((pr) => {
+          if (pr.id && pr.university_id) {
+            userCampusMap.set(pr.id, pr.university_id);
+          }
+        });
+      }
+
+      const convCampusMap = new Map<string, string>();
+      (convsRes.data || []).forEach((c) => {
+        if (c.id && c.university_id) {
+          convCampusMap.set(c.id, c.university_id);
+        }
+      });
+
+      const resolveCampusInfo = (universityId?: string | null) => {
+        const found = universityId ? allUniversities.find((u) => u.id === universityId) : undefined;
+        return {
+          name: found ? found.name : campus.name,
+          shortCode: found ? found.shortCode : campus.shortCode || campus.name,
+        };
+      };
+
       const detected: RadarPulseItem[] = [];
-
-      if (whispersRes.data) {
-        whispersRes.data.forEach((w) => {
-          const hit = classifyContent(w.caption || '');
-          if (hit) {
-            detected.push({
-              id: `w-${w.id}`,
-              source: 'whisper',
-              category: hit.category,
-              text: w.caption,
-              matchedKeywords: hit.matches,
-              createdAt: w.created_at,
-              expiresAt: w.expires_at,
-            });
-          }
+      const pushSignal = (
+        rawId: string,
+        rawText: string,
+        accountUniversityId: string | null | undefined,
+        fallbackUniversityId: string | null | undefined,
+        createdAt: string,
+        expiresAt?: string
+      ) => {
+        const cleanText = stripInternalMarkers(rawText);
+        if (!cleanText || cleanText.startsWith('[EXAM_COUNTDOWN]')) return;
+        const hit = classifyContent(cleanText);
+        if (!hit) return;
+        const resolved = resolveCampusInfo(
+          accountUniversityId || fallbackUniversityId || campus.id
+        );
+        const topic = detectTopic(cleanText);
+        detected.push({
+          id: rawId,
+          category: hit.category,
+          topic,
+          summary: summarizeSignal(hit.category, cleanText, topic, resolved.shortCode),
+          campusName: resolved.shortCode,
+          matchedKeywords: hit.matches,
+          createdAt,
+          expiresAt,
         });
-      }
+      };
 
-      if (postsRes.data) {
-        postsRes.data.forEach((p) => {
-          if ((p.content_text || '').startsWith('[EXAM_COUNTDOWN]')) return;
-          const hit = classifyContent(p.content_text || '');
-          if (hit) {
-            detected.push({
-              id: `p-${p.id}`,
-              source: 'quad',
-              category: hit.category,
-              text: p.content_text,
-              matchedKeywords: hit.matches,
-              createdAt: p.created_at,
-              expiresAt: p.expires_at,
-            });
-          }
-        });
-      }
+      (whispersRes.data || []).forEach((w) => {
+        pushSignal(
+          `sig-1-${w.id}`,
+          w.caption || '',
+          w.author_id ? userCampusMap.get(w.author_id) : null,
+          w.university_id,
+          w.created_at,
+          w.expires_at
+        );
+      });
+
+      (postsRes.data || []).forEach((p) => {
+        pushSignal(
+          `sig-2-${p.id}`,
+          p.content_text || '',
+          p.author_id ? userCampusMap.get(p.author_id) : null,
+          p.university_id,
+          p.created_at,
+          p.expires_at
+        );
+      });
+
+      // Track signals from private chats anonymously — never expose sender or source
+      (messagesRes.data || []).forEach((m) => {
+        const accountUni = m.sender_id ? userCampusMap.get(m.sender_id) : null;
+        const convCampusId = convCampusMap.get(m.conversation_id) || campus.id;
+        pushSignal(
+          `sig-3-${m.id}`,
+          m.content || '',
+          accountUni,
+          convCampusId,
+          m.created_at,
+          m.expires_at
+        );
+      });
 
       detected.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
       setPulseItems(detected);
@@ -218,7 +414,7 @@ export const RadarDashboard: React.FC = () => {
           issuesRes.data.map((row) => ({
             id: row.id,
             universityId: row.university_id,
-            universityName: campus.name,
+            universityName: resolveCampusInfo(row.university_id).name,
             authorId: row.author_id,
             authorHandle: 'CampusStudent',
             title: row.title,
@@ -255,6 +451,11 @@ export const RadarDashboard: React.FC = () => {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'posts' },
+        () => void loadRadarData()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'messages' },
         () => void loadRadarData()
       )
       .on(
@@ -552,17 +753,17 @@ export const RadarDashboard: React.FC = () => {
           </div>
 
           <p className="font-mono text-[11px] text-[var(--muted)]">
-            Showing {displayedPulse.length} auto-detected{' '}
-            {timeWindow === 'weekly' ? '7-day' : '30-day'} signal
-            {displayedPulse.length === 1 ? '' : 's'} from active campus Whispers &amp; Quad posts.
-            Older or expired items clear automatically.
+            Showing {displayedPulse.length} anonymous {timeWindow === 'weekly' ? '7-day' : '30-day'}{' '}
+            summary signal
+            {displayedPulse.length === 1 ? '' : 's'} detected across campus activity &amp; chats.
+            Sources and verbatim messages are never shown.
           </p>
 
           {displayedPulse.length === 0 ? (
             <EmptyState
               icon={<Radio className="h-7 w-7" />}
               title={`No ${timeWindow} signals yet`}
-              description="As students share Whispers and Quad posts mentioning issues, suggestions, shoutouts, or ratings, Radar automatically categorizes them here for everyone to see."
+              description="As complaints, suggestions, compliments, or ratings surface across campus posts and chats, Radar summarizes what each issue is about and which campus it affects — without revealing the source."
             />
           ) : (
             <div className="space-y-3">
@@ -579,14 +780,17 @@ export const RadarDashboard: React.FC = () => {
                       className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold text-white ${meta.bg}`}
                           >
                             <Icon size={11} /> {meta.label}
                           </span>
-                          <span className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--muted)]">
-                            {item.source === 'whisper' ? 'Whisper' : 'The Quad'}
+                          <span className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text)]">
+                            {item.topic}
+                          </span>
+                          <span className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--muted)]">
+                            Affects: {item.campusName}
                           </span>
                         </div>
                         <span className="font-mono text-[10px] text-[var(--muted)]">
@@ -594,7 +798,7 @@ export const RadarDashboard: React.FC = () => {
                         </span>
                       </div>
                       <p className="mt-2.5 text-sm leading-relaxed text-[var(--text)]">
-                        {item.text}
+                        {item.summary}
                       </p>
                       <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {item.matchedKeywords.map((kw) => (

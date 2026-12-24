@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState, ReactNode } from
 import { Profile, University } from '../../types';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { safeStorage } from '../../lib/storage';
-import { DEFAULT_UNIVERSITIES } from '../../data/universities';
+import { DEFAULT_UNIVERSITIES, fetchUniversities } from '../../data/universities';
 
 const LAUNCH_CAMPUS_ID = 'e5b7c844-3c66-41f2-95f3-7033cb21a4f1';
 
@@ -15,15 +15,33 @@ export const LAUNCH_CAMPUS: University = {
   isActive: true,
 };
 
+const DEVICE_ID_KEY = 'quadanon.device_id';
+const DEVICE_LOCKED_HANDLE_KEY = 'quadanon.device_locked_handle';
+const DEVICE_LOCKED_USER_ID_KEY = 'quadanon.device_locked_user_id';
+
+function getOrCreateDeviceId(): string {
+  const existing = safeStorage.getItem<string | null>(DEVICE_ID_KEY, null);
+  if (existing) return existing;
+  const generated =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  safeStorage.setItem(DEVICE_ID_KEY, generated);
+  return generated;
+}
+
 interface AuthContextType {
   profile: Profile | null;
   campus: University;
   authReady: boolean;
   authError: string | null;
   authUserId: string | null;
+  deviceId: string;
+  lockedHandle: string | null;
   isAuthenticated: boolean;
   setProfile: (profile: Profile | null) => Promise<void>;
   signOut: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   activeModal: string | null;
   openModal: (modalId: string) => void;
   closeModal: () => void;
@@ -57,11 +75,80 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<string | null>(null);
+  const [deviceId] = useState<string>(() => getOrCreateDeviceId());
+  const [lockedHandle, setLockedHandle] = useState<string | null>(() =>
+    safeStorage.getItem<string | null>(DEVICE_LOCKED_HANDLE_KEY, null)
+  );
+  const sessionIdRef = React.useRef<string>(
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
+
+  const [universities, setUniversities] = useState<University[]>(() =>
+    safeStorage.getItem<University[]>('quadanon.universities', DEFAULT_UNIVERSITIES)
+  );
+
+  // Keep live Supabase universities synced so campus.shortCode always matches DB UUIDs
+  useEffect(() => {
+    let cancelled = false;
+    void fetchUniversities().then((list) => {
+      if (cancelled || !list || list.length === 0) return;
+      const merged = [...list];
+      DEFAULT_UNIVERSITIES.forEach((def) => {
+        if (!merged.some((u) => u.id === def.id)) {
+          merged.push(def);
+        }
+      });
+      setUniversities(merged);
+      safeStorage.setItem('quadanon.universities', merged);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Direct lookup fallback if profile.universityId isn't cached yet
+  useEffect(() => {
+    const targetId = profile?.universityId;
+    if (!targetId || !isSupabaseConfigured) return;
+    if (universities.some((u) => u.id === targetId)) return;
+
+    let cancelled = false;
+    void supabase
+      .from('universities')
+      .select('id, name, short_code, county, allowed_email_domains, is_active')
+      .eq('id', targetId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        const entry: University = {
+          id: data.id,
+          name: data.name,
+          shortCode: data.short_code,
+          county: data.county,
+          allowedEmailDomains: data.allowed_email_domains ?? [],
+          isActive: data.is_active,
+        };
+        setUniversities((prev) => {
+          if (prev.some((u) => u.id === entry.id)) return prev;
+          const next = [...prev, entry];
+          safeStorage.setItem('quadanon.universities', next);
+          return next;
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.universityId, universities]);
 
   // Dynamically resolve campus from profile's universityId
   const campus = React.useMemo<University>(() => {
     if (!profile?.universityId) return LAUNCH_CAMPUS;
-    const found = DEFAULT_UNIVERSITIES.find((u) => u.id === profile.universityId);
+    const found =
+      universities.find((u) => u.id === profile.universityId) ||
+      DEFAULT_UNIVERSITIES.find((u) => u.id === profile.universityId);
     if (found) return found;
     return {
       id: profile.universityId,
@@ -71,7 +158,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       allowedEmailDomains: [],
       isActive: true,
     };
-  }, [profile?.universityId]);
+  }, [profile?.universityId, universities]);
 
   useEffect(() => {
     let isMounted = true;
@@ -138,6 +225,55 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
   }, []);
 
+  // Enforce single active device/session per account via Supabase Realtime broadcast
+  useEffect(() => {
+    if (!isSupabaseConfigured || !profile?.id) return;
+
+    const myUserId = profile.id;
+    const mySessionId = sessionIdRef.current;
+    const claimedAt = Date.now();
+    const channel = supabase.channel(`quadanon:session:${myUserId}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    channel
+      .on('broadcast', { event: 'session_claim' }, ({ payload }) => {
+        if (!payload || payload.userId !== myUserId) return;
+        const otherDevice = payload.deviceId !== deviceId;
+        const otherSession = payload.sessionId !== mySessionId;
+        const otherIsNewer =
+          typeof payload.claimedAt === 'number' && payload.claimedAt >= claimedAt;
+        if ((otherDevice || otherSession) && otherIsNewer) {
+          void (async () => {
+            try {
+              await supabase.auth.signOut();
+            } catch {
+              // ignore sign-out error
+            }
+            safeStorage.removeItem('quadanon.profile');
+            setProfileState(null);
+            setAuthUserId(null);
+            setAuthError(
+              'Your account was signed in on another device. Only one active device is allowed at a time.'
+            );
+          })();
+        }
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void channel.send({
+            type: 'broadcast',
+            event: 'session_claim',
+            payload: { userId: myUserId, deviceId, sessionId: mySessionId, claimedAt },
+          });
+        }
+      });
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [deviceId, profile?.id]);
+
   const setProfile = async (nextProfile: Profile | null) => {
     if (nextProfile === null) {
       setProfileState(null);
@@ -145,7 +281,23 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return;
     }
 
-    let finalUserId = authUserId || nextProfile.id;
+    // One username account per device: block creating or switching to a different handle
+    const existingLockedHandle = safeStorage.getItem<string | null>(DEVICE_LOCKED_HANDLE_KEY, null);
+    const existingLockedUserId = safeStorage.getItem<string | null>(
+      DEVICE_LOCKED_USER_ID_KEY,
+      null
+    );
+    const normalizedNextHandle = nextProfile.handle.trim().toLowerCase();
+    if (
+      existingLockedHandle &&
+      existingLockedHandle.trim().toLowerCase() !== normalizedNextHandle
+    ) {
+      const msg = `This device is already linked to @${existingLockedHandle}. Only one username account is allowed per device.`;
+      setAuthError(msg);
+      throw new Error(msg);
+    }
+
+    let finalUserId = authUserId || existingLockedUserId || nextProfile.id;
     if (!finalUserId) {
       finalUserId =
         typeof crypto !== 'undefined' && crypto.randomUUID
@@ -225,6 +377,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setAuthUserId(currentUserId);
         setProfileState(synced);
         safeStorage.setItem('quadanon.profile', synced);
+        safeStorage.setItem(DEVICE_LOCKED_HANDLE_KEY, synced.handle);
+        safeStorage.setItem(DEVICE_LOCKED_USER_ID_KEY, synced.id);
+        setLockedHandle(synced.handle);
         setAuthError(null);
         return;
       }
@@ -234,6 +389,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setAuthUserId(profileToSave.id);
     setProfileState(profileToSave);
     safeStorage.setItem('quadanon.profile', profileToSave);
+    safeStorage.setItem(DEVICE_LOCKED_HANDLE_KEY, profileToSave.handle);
+    safeStorage.setItem(DEVICE_LOCKED_USER_ID_KEY, profileToSave.id);
+    setLockedHandle(profileToSave.handle);
     setAuthError(null);
   };
 
@@ -250,6 +408,70 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setAuthUserId(null);
   };
 
+  const deleteAccount = async () => {
+    const targetUserId = profile?.id || authUserId;
+    if (isSupabaseConfigured && targetUserId) {
+      // 1. Try atomic SECURITY DEFINER RPC (deletes profile, all data, and auth.users row)
+      let rpcDeleted = false;
+      try {
+        const rpcFn = supabase.rpc.bind(supabase) as (
+          fn: string
+        ) => Promise<{ error: { message?: string } | null }>;
+        const { error: rpcErr } = await rpcFn('delete_my_account');
+        if (!rpcErr) {
+          rpcDeleted = true;
+        }
+      } catch {
+        // Fallback to direct table deletes below if RPC isn't installed yet
+      }
+
+      // 2. Fallback: explicitly remove all rows owned by this user in FK-safe order
+      if (!rpcDeleted) {
+        const cleanupTasks = [
+          supabase.from('messages').delete().eq('sender_id', targetUserId),
+          supabase.from('conversation_members').delete().eq('user_id', targetUserId),
+          supabase.from('whisper_reactions').delete().eq('user_id', targetUserId),
+          supabase.from('whisper_comments').delete().eq('author_id', targetUserId),
+          supabase.from('whispers').delete().eq('author_id', targetUserId),
+          supabase.from('post_reactions').delete().eq('user_id', targetUserId),
+          supabase.from('comments').delete().eq('author_id', targetUserId),
+          supabase.from('posts').delete().eq('author_id', targetUserId),
+          supabase.from('issue_upvotes').delete().eq('user_id', targetUserId),
+          supabase.from('issue_comments').delete().eq('author_id', targetUserId),
+          supabase.from('issues').delete().eq('author_id', targetUserId),
+          supabase.from('resource_votes').delete().eq('user_id', targetUserId),
+          supabase.from('resource_downloads').delete().eq('user_id', targetUserId),
+          supabase.from('resources').delete().eq('author_id', targetUserId),
+        ];
+        await Promise.allSettled(cleanupTasks);
+
+        const { error: profErr } = await supabase.from('profiles').delete().eq('id', targetUserId);
+        if (profErr) {
+          throw new Error(`Could not delete profile from database: ${profErr.message}`);
+        }
+      }
+
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // ignore sign-out error after account deletion
+      }
+    }
+
+    // Clear all local user state, caches, and device lock so this device is completely reset
+    safeStorage.removeItem('quadanon.profile');
+    safeStorage.removeItem(DEVICE_LOCKED_HANDLE_KEY);
+    safeStorage.removeItem(DEVICE_LOCKED_USER_ID_KEY);
+    safeStorage.removeItem('quadanon.whispers_cache');
+    safeStorage.removeItem('quadanon.posts_cache');
+    safeStorage.removeItem('quadanon.hidden_posts');
+    safeStorage.removeItem('quadanon.hidden_whispers');
+    setLockedHandle(null);
+    setProfileState(null);
+    setAuthUserId(null);
+    setAuthError(null);
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -258,9 +480,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         authReady,
         authError,
         authUserId,
+        deviceId,
+        lockedHandle,
         isAuthenticated: !!profile,
         setProfile,
         signOut,
+        deleteAccount,
         activeModal,
         openModal: (modalId) => setActiveModal(modalId),
         closeModal: () => setActiveModal(null),

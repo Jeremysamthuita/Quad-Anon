@@ -4,8 +4,9 @@ import { useAuth } from './AuthContext';
 
 export const DeleteAccountPage: React.FC = () => {
   const navigate = useNavigate();
-  const { profile, signOut } = useAuth();
+  const { profile, deleteAccount } = useAuth();
   const [error, setError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   if (!profile) {
     navigate('/create-profile', { replace: true });
@@ -24,17 +25,20 @@ export const DeleteAccountPage: React.FC = () => {
   };
 
   const handleDelete = async () => {
+    if (isDeleting) return;
     setError(null);
+    setIsDeleting(true);
     try {
-      await signOut();
+      await deleteAccount();
       navigate('/create-profile', { replace: true });
     } catch (deleteError) {
-      console.error('Unable to end the current session.', deleteError);
+      console.error('Unable to permanently delete account.', deleteError);
       setError(
         deleteError instanceof Error
           ? deleteError.message
-          : 'Could not end the current session. Please try again.'
+          : 'Could not delete your account from the database. Please try again.'
       );
+      setIsDeleting(false);
     }
   };
 
@@ -43,24 +47,26 @@ export const DeleteAccountPage: React.FC = () => {
       <div className="mx-auto max-w-md px-4 pb-10 pt-8">
         <h1 className="text-3xl font-extrabold text-[var(--text)]">Delete account</h1>
         <p className="mt-4 text-sm text-[var(--muted)]">
-          Permanent account deletion is not available in this build. Signing out ends this session
-          but does not remove your saved profile, handle, or avatar. Feed and message interactions
-          are not stored on the server in this build.
+          This permanently deletes{' '}
+          <span className="font-bold text-[var(--text)]">@{profile.handle}</span> and all of your
+          data from the Supabase database and this device. This action cannot be undone.
         </p>
 
         <div className="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--text)]">
-          <div className="font-semibold">A permanent deletion would need to remove:</div>
+          <div className="font-semibold">This will permanently remove:</div>
           <ul className="mt-3 list-disc space-y-2 pl-5 text-[var(--muted)]">
-            <li>Profile, handle and avatar</li>
-            <li>Posts, comments and reactions</li>
-            <li>Shadow DM conversations</li>
+            <li>Your profile, username (@{profile.handle}), and avatar</li>
+            <li>All your Whispers, Stories, Quad posts, polls, comments, and reactions</li>
+            <li>All your Shadow DM messages and conversations</li>
+            <li>All your Radar issues, upvotes, Library uploads, and local device lock</li>
           </ul>
         </div>
 
         <button
           type="button"
           onClick={handleDownload}
-          className="mt-6 w-full rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm font-semibold text-[var(--text)]"
+          disabled={isDeleting}
+          className="mt-6 w-full rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm font-semibold text-[var(--text)] disabled:opacity-50"
         >
           Download my data first
         </button>
@@ -77,15 +83,17 @@ export const DeleteAccountPage: React.FC = () => {
         <div className="mt-6 space-y-3">
           <button
             type="button"
-            onClick={handleDelete}
-            className="w-full rounded-full bg-[var(--danger)] px-4 py-3 text-sm font-semibold text-white"
+            onClick={() => void handleDelete()}
+            disabled={isDeleting}
+            className="w-full rounded-full bg-[var(--accent-crimson)] px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
           >
-            Sign out
+            {isDeleting ? 'Deleting account and data...' : 'Permanently delete account'}
           </button>
           <button
             type="button"
             onClick={() => navigate('/whispers', { replace: true })}
-            className="w-full rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm font-semibold text-[var(--text)]"
+            disabled={isDeleting}
+            className="w-full rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm font-semibold text-[var(--text)] disabled:opacity-50"
           >
             Keep my account
           </button>
