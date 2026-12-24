@@ -1,4 +1,4 @@
-# QuadAnon
+<img width="863" height="339" alt="image" src="https://github.com/user-attachments/assets/1aa54eff-70fd-4607-a351-bddd887891c5" /># QuadAnon
 
 QuadAnon is a pseudonymous campus community web app for university students. Its interface brings together campus posts, short-form media, direct messages, issue reporting, and academic resources.
 
@@ -89,6 +89,8 @@ Run these from the repository root:
 | `bun run typecheck` | Check TypeScript types |
 | `bun run lint` | Run ESLint on `src/` |
 | `bun run format:check` | Check formatting in `src/` |
+| 'bunx supabase push' | |
+| 'bunx supabase db reset' | |
 
 Build before previewing:
 
