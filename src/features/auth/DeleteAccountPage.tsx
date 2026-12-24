@@ -43,7 +43,9 @@ export const DeleteAccountPage: React.FC = () => {
       <div className="mx-auto max-w-md px-4 pb-10 pt-8">
         <h1 className="text-3xl font-extrabold text-[var(--text)]">Delete account</h1>
         <p className="mt-4 text-sm text-[var(--muted)]">
-          Permanent account deletion is not available in this build. Signing out ends this session but does not remove your saved profile, handle, or avatar. Feed and message interactions are not stored on the server in this build.
+          Permanent account deletion is not available in this build. Signing out ends this session
+          but does not remove your saved profile, handle, or avatar. Feed and message interactions
+          are not stored on the server in this build.
         </p>
 
         <div className="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--text)]">
@@ -64,7 +66,10 @@ export const DeleteAccountPage: React.FC = () => {
         </button>
 
         {error && (
-          <p role="alert" className="mt-3 rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">
+          <p
+            role="alert"
+            className="mt-3 rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger"
+          >
             {error}
           </p>
         )}

@@ -223,9 +223,7 @@ export const AdminDashboard: React.FC = () => {
                 <div>
                   <div className="font-bold text-danger">Takedown Request: {td.resourceId}</div>
                   <div className="text-text-secondary mt-0.5">{td.reason}</div>
-                  <div className="text-xs text-text-muted mt-1">
-                    Claimant: {td.claimantEmail}
-                  </div>
+                  <div className="text-xs text-text-muted mt-1">Claimant: {td.claimantEmail}</div>
                 </div>
 
                 <div className="flex items-center gap-2">

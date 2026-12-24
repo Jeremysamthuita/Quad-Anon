@@ -5,7 +5,12 @@ import { ThemeMode, useTheme } from '../hooks/useTheme';
 import { IconTooltip } from './IconTooltip';
 import { playHapticSound } from '../utils/sound';
 
-const OPTIONS: { mode: ThemeMode; label: string; desc: string; icon: React.ComponentType<{ size?: number; className?: string }> }[] = [
+const OPTIONS: {
+  mode: ThemeMode;
+  label: string;
+  desc: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+}[] = [
   { mode: 'light', label: 'Light Mode', desc: 'Crisp high-contrast daylight theme', icon: Sun },
   { mode: 'dark', label: 'Dark Mode', desc: 'Deep obsidian comfort theme', icon: Moon },
   { mode: 'system', label: 'System Mode', desc: 'Follows your device preference', icon: Monitor },
@@ -32,9 +37,9 @@ export const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({ compact = false })
           type="button"
           onClick={handleCycle}
           aria-label={`Theme: ${active.label}. Click to cycle theme.`}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] transition-transform hover:border-[var(--accent-blue)] active:scale-95"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text)] transition-transform hover:text-[var(--accent-blue)] active:scale-90"
         >
-          <ActiveIcon size={17} />
+          <ActiveIcon size={18} />
         </button>
       </IconTooltip>
     );

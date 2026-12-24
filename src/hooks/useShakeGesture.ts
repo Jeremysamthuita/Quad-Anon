@@ -18,7 +18,9 @@ export function useShakeGesture({
   onShake,
 }: ShakeOptions) {
   const [supported, setSupported] = useState(false);
-  const [permissionState, setPermissionState] = useState<'granted' | 'denied' | 'prompt'>('granted');
+  const [permissionState, setPermissionState] = useState<'granted' | 'denied' | 'prompt'>(
+    'granted'
+  );
   const lastTriggerRef = useRef(0);
   const lastAccelRef = useRef<{ x: number; y: number; z: number } | null>(null);
   const onShakeRef = useRef(onShake);

@@ -76,16 +76,7 @@ function getAudioContext(): AudioContext | null {
 }
 
 export type SoundType =
-  | 'click'
-  | 'pop'
-  | 'snap'
-  | 'send'
-  | 'vote'
-  | 'badge'
-  | 'whisper'
-  | 'dm'
-  | 'spark'
-  | 'throw';
+  'click' | 'pop' | 'snap' | 'send' | 'vote' | 'badge' | 'whisper' | 'dm' | 'spark' | 'throw';
 
 export function playHapticSound(type: SoundType, force = false) {
   if (!force && !isSoundEnabled()) return;

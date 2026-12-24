@@ -8,6 +8,7 @@ import { WhispersIcon, QuadIcon, DmIcon, RadarIcon, LibraryIcon } from './icons'
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { IconTooltip } from './IconTooltip';
 import { StreakBadge } from './StreakBadge';
+import { OfflineStatusPill } from './OfflineStatusPill';
 import { useAuth } from '../features/auth/AuthContext';
 import { useSoundSettings, playHapticSound } from '../utils/sound';
 import { useProximity } from '../features/proximity/ProximityContext';
@@ -18,7 +19,9 @@ interface NavItem {
   label: string;
   shortLabel: string;
   description: string;
-  accentColor: string;
+  bulbColor: string;
+  activeText: string;
+  lampShadow: string;
   icon: React.ComponentType<{ className?: string; size?: number; strokeWidth?: number }>;
   ariaLabel: string;
 }
@@ -26,19 +29,23 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     to: '/whispers',
-    label: 'Whispers',
+    label: 'Whispers & Stories',
     shortLabel: 'Whispers',
-    description: 'Short-lived photo & reel drops',
-    accentColor: 'bg-[var(--accent-coral)]',
+    description: '24h Stories (video/audio/photo) & anonymous Whispers',
+    bulbColor: 'bg-[var(--accent-coral)]',
+    activeText: 'text-[var(--accent-coral)]',
+    lampShadow: 'shadow-[0_4px_18px_4px_rgba(244,91,105,0.45)]',
     icon: WhispersIcon,
-    ariaLabel: 'Whispers: media reels',
+    ariaLabel: 'Whispers and Stories',
   },
   {
     to: '/quad',
     label: 'The Quad',
     shortLabel: 'Quad',
-    description: 'Campus discussions, polls & docs',
-    accentColor: 'bg-[var(--accent-blue)]',
+    description: 'Campus discussions, polls & hot takes',
+    bulbColor: 'bg-[var(--accent-blue)]',
+    activeText: 'text-[var(--accent-blue)]',
+    lampShadow: 'shadow-[0_4px_18px_4px_rgba(45,125,246,0.45)]',
     icon: QuadIcon,
     ariaLabel: 'The Quad: campus discussion feed and polls',
   },
@@ -47,7 +54,9 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Shadow DMs',
     shortLabel: 'DMs',
     description: 'Private chats & QR connect',
-    accentColor: 'bg-[var(--accent-emerald)]',
+    bulbColor: 'bg-[var(--accent-emerald)]',
+    activeText: 'text-[var(--accent-emerald)]',
+    lampShadow: 'shadow-[0_4px_18px_4px_rgba(16,185,129,0.45)]',
     icon: DmIcon,
     ariaLabel: 'Shadow DMs: disappearing direct messages',
   },
@@ -55,17 +64,21 @@ const NAV_ITEMS: NavItem[] = [
     to: '/radar',
     label: 'The Radar',
     shortLabel: 'Radar',
-    description: 'Track & upvote campus issues',
-    accentColor: 'bg-[var(--accent-amber)]',
+    description: 'Weekly & monthly campus sentiment tracker',
+    bulbColor: 'bg-[var(--accent-amber)]',
+    activeText: 'text-[var(--accent-amber)]',
+    lampShadow: 'shadow-[0_4px_18px_4px_rgba(245,158,11,0.5)]',
     icon: RadarIcon,
-    ariaLabel: 'The Radar: campus issue tracker',
+    ariaLabel: 'The Radar: campus sentiment and issue tracker',
   },
   {
     to: '/library',
     label: 'The Library',
     shortLabel: 'Library',
-    description: 'Notes, past papers & guides',
-    accentColor: 'bg-[var(--accent-sky)]',
+    description: 'Shared notes, past papers & guides',
+    bulbColor: 'bg-[var(--accent-sky)]',
+    activeText: 'text-[var(--accent-sky)]',
+    lampShadow: 'shadow-[0_4px_18px_4px_rgba(14,165,233,0.45)]',
     icon: LibraryIcon,
     ariaLabel: 'The Library: shared academic resources',
   },
@@ -85,18 +98,18 @@ export const AppLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] transition-colors duration-200">
-      {/* Top Sticky Header */}
+      {/* Top Sticky Header — standalone borderless icons, compact mobile fit */}
       <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6">
-          {/* Left: Brand & Campus */}
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:h-16 sm:px-6">
+          {/* Left: Standalone Ringed Brand Logo & Campus */}
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <IconTooltip label="QuadAnon Home" description="Jump back to Whispers feed">
+            <IconTooltip label="QuadAnon Home" description="Jump back to Whispers & Stories">
               <Link
                 to="/whispers"
                 aria-label="QuadAnon home"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-blue)] text-white shadow-sm transition-transform active:scale-95"
+                className="flex shrink-0 items-center justify-center rounded-full text-[var(--text)] transition-transform hover:scale-105 active:scale-95"
               >
-                <MaskedMortarboardLogo size={24} />
+                <MaskedMortarboardLogo size={34} />
               </Link>
             </IconTooltip>
 
@@ -105,28 +118,30 @@ export const AppLayout: React.FC = () => {
                 <span className="font-mono text-sm font-extrabold tracking-tight text-[var(--text)]">
                   QuadAnon
                 </span>
-                <span className="rounded-md bg-[var(--surface-2)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent-blue)] border border-[var(--border)]">
+                <span className="font-mono text-[10px] font-bold text-[var(--accent-blue)]">
                   {campus.shortCode}
                 </span>
               </div>
               <span className="truncate text-[10px] text-[var(--muted)]">{campus.name}</span>
             </div>
 
-            <span className="rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent-blue)] sm:hidden">
+            <span className="hidden truncate font-mono text-[10px] font-extrabold text-[var(--accent-blue)] min-[420px]:inline sm:hidden">
               {campus.shortCode}
             </span>
           </div>
 
-          {/* Right: Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <div className="hidden xs:flex">
+          {/* Right: Standalone Borderless Icons */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            <OfflineStatusPill />
+
+            <div className="hidden sm:flex">
               <StreakBadge variant="pill" />
             </div>
 
-            {/* Nearby Spark 15cm/30s Button */}
+            {/* Nearby Spark Icon (standalone) */}
             <IconTooltip
               label={proxEnabled ? 'Nearby Spark ON' : 'Nearby Spark'}
-              description="Connect when phones stay within 15cm for 30s"
+              description="Instant detection with chime when phones are close"
             >
               <button
                 type="button"
@@ -135,23 +150,23 @@ export const AppLayout: React.FC = () => {
                   openProxModal();
                 }}
                 aria-label="Open Nearby Spark proximity connect"
-                className={`relative inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border px-2.5 font-mono text-xs font-bold transition-transform active:scale-95 ${
+                className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-transform active:scale-90 md:w-auto md:gap-1 md:px-1 ${
                   proxEnabled
-                    ? 'border-transparent bg-[var(--accent-emerald)] text-white shadow-sm'
-                    : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)]'
+                    ? 'text-[var(--accent-emerald)]'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
                 }`}
               >
-                <Radio size={16} className={proxEnabled ? 'animate-pulse' : ''} />
-                <span className="hidden md:inline">Nearby</span>
+                <Radio size={18} className={proxEnabled ? 'animate-pulse' : ''} />
+                <span className="hidden font-mono text-xs font-bold md:inline">Nearby</span>
                 {proxEnabled && peers.length > 0 && (
-                  <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[9px] font-extrabold text-neutral-950">
+                  <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[var(--accent-emerald)] px-0.5 text-[9px] font-extrabold text-white">
                     {peers.length}
                   </span>
                 )}
               </button>
             </IconTooltip>
 
-            {/* Quiet Sound Toggle */}
+            {/* Quiet Sound Toggle (standalone) */}
             <IconTooltip
               label={soundEnabled ? 'Sound On (Quiet)' : 'Sound Muted'}
               description="Toggle subtle whisper & DM send sounds"
@@ -159,19 +174,21 @@ export const AppLayout: React.FC = () => {
               <button
                 type="button"
                 onClick={() => toggleSound()}
-                aria-label={soundEnabled ? 'Mute whisper and DM sounds' : 'Enable whisper and DM sounds'}
+                aria-label={
+                  soundEnabled ? 'Mute whisper and DM sounds' : 'Enable whisper and DM sounds'
+                }
                 aria-pressed={soundEnabled}
-                className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition-transform active:scale-95 ${
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-transform active:scale-90 ${
                   soundEnabled
-                    ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent-coral)] hover:border-[var(--accent-coral)]'
-                    : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)]'
+                    ? 'text-[var(--accent-coral)]'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
                 }`}
               >
-                {soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
+                {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
               </button>
             </IconTooltip>
 
-            {/* Theme Switcher: Full pill on sm+, compact cycle on mobile */}
+            {/* Theme Switcher */}
             <div className="hidden sm:flex">
               <ThemeSwitcher />
             </div>
@@ -179,7 +196,7 @@ export const AppLayout: React.FC = () => {
               <ThemeSwitcher compact />
             </div>
 
-            {/* Profile Button */}
+            {/* Profile Avatar (standalone) */}
             <IconTooltip label={`@${profile.handle}`} description="Avatar, profile & data rights">
               <button
                 type="button"
@@ -188,9 +205,9 @@ export const AppLayout: React.FC = () => {
                   openModal('profile');
                 }}
                 aria-label={`Profile settings for @${profile.handle}`}
-                className="flex h-10 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2 transition-transform hover:border-[var(--border-strong)] active:scale-95"
+                className="flex shrink-0 items-center gap-1.5 rounded-full p-0.5 transition-transform hover:scale-105 active:scale-90"
               >
-                <AvatarMask avatarStyle={profile.avatarStyle} size={26} />
+                <AvatarMask avatarStyle={profile.avatarStyle} size={28} />
                 <span className="hidden max-w-[92px] truncate font-mono text-xs font-semibold text-[var(--text)] lg:inline">
                   @{profile.handle}
                 </span>
@@ -205,10 +222,10 @@ export const AppLayout: React.FC = () => {
         <Outlet />
       </main>
 
-      {/* Floating Bottom Navigation Bar */}
+      {/* Floating Bottom Navigation Bar with Study-Lamp Bulb Illumination */}
       <nav
         aria-label="Main navigation"
-        className="safe-bottom fixed bottom-3 left-1/2 z-40 w-[calc(100%-20px)] max-w-[540px] -translate-x-1/2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl"
+        className="safe-bottom fixed bottom-3 left-1/2 z-40 w-[calc(100%-20px)] max-w-[540px] -translate-x-1/2 overflow-visible rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 px-2 py-1 shadow-xl backdrop-blur-md"
       >
         <div className="flex items-stretch gap-1">
           {NAV_ITEMS.map((item) => {
@@ -219,25 +236,51 @@ export const AppLayout: React.FC = () => {
                 to={item.to}
                 onClick={() => playHapticSound('click')}
                 aria-label={item.ariaLabel}
-                className="group relative flex min-h-[54px] flex-1 flex-col items-center justify-center rounded-xl px-1 outline-none"
+                className="group relative flex min-h-[56px] flex-1 flex-col items-center justify-center rounded-xl px-1 outline-none"
               >
                 {({ isActive }) => (
                   <>
+                    {/* Overhead Study-Lamp Bulb & Light Beam (no solid pill background) */}
                     {isActive && (
-                      <motion.span
-                        layoutId="bottom-nav-pill"
+                      <motion.div
+                        layoutId="nav-study-lamp"
                         transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                        className={`absolute inset-0 rounded-xl ${item.accentColor}`}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 flex flex-col items-center"
+                      >
+                        {/* Tiny study-lamp bulb bar */}
+                        <span
+                          className={`block h-1 w-9 rounded-full ${item.bulbColor} ${item.lampShadow}`}
+                        />
+                        {/* Subtle lamp beam halo shining downward onto active icon */}
+                        <span
+                          className={`-mt-0.5 block h-7 w-12 rounded-b-full opacity-20 blur-md ${item.bulbColor}`}
+                        />
+                      </motion.div>
+                    )}
+
+                    {/* Gentle hover lamp dot when inactive */}
+                    {!isActive && (
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute top-0 left-1/2 h-1 w-0 -translate-x-1/2 rounded-full opacity-0 transition-all duration-200 group-hover:w-5 group-hover:opacity-60 ${item.bulbColor}`}
                       />
                     )}
+
                     <IconTooltip label={item.label} description={item.description} position="top">
                       <span
-                        className={`relative z-10 flex flex-col items-center justify-center gap-0.5 transition-transform group-hover:-translate-y-0.5 ${
-                          isActive ? 'text-white' : 'text-[var(--muted)] group-hover:text-[var(--text)]'
+                        className={`relative z-10 flex flex-col items-center justify-center gap-1 transition-all duration-200 group-hover:-translate-y-0.5 ${
+                          isActive
+                            ? `${item.activeText} drop-shadow-sm`
+                            : 'text-[var(--muted)] group-hover:text-[var(--text)]'
                         }`}
                       >
-                        <Icon size={20} strokeWidth={isActive ? 2.4 : 2} />
-                        <span className="font-mono text-[10px] font-bold leading-none">
+                        <Icon size={21} strokeWidth={isActive ? 2.5 : 1.9} />
+                        <span
+                          className={`font-mono text-[10px] leading-none ${
+                            isActive ? 'font-extrabold' : 'font-semibold'
+                          }`}
+                        >
                           {item.shortLabel}
                         </span>
                       </span>

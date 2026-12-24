@@ -1,25 +1,10 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import {
-  Radio,
-  Heart,
-  Sparkles,
-  Edit3,
-  RotateCcw,
-  Check,
-  Send,
-  X,
-  Users,
-  Info,
-} from 'lucide-react';
+import { Radio, Heart, Sparkles, Edit3, RotateCcw, Check, Send, X, Users } from 'lucide-react';
 import { Modal } from '../../components/Modal';
 import { AvatarMask } from '../../components/AvatarMask';
-import {
-  DISTANCE_TARGET_CM,
-  HOLD_SECONDS_REQUIRED,
-  useProximity,
-} from './ProximityContext';
+import { useProximity } from './ProximityContext';
 import { playHapticSound } from '../../utils/sound';
 
 export const ProximityModal: React.FC = () => {
@@ -33,18 +18,12 @@ export const ProximityModal: React.FC = () => {
     peers,
     selectedPeerId,
     selectPeer,
-    isHoldingClose,
-    setHoldingClose,
-    holdSeconds,
     triggerDemoSpark,
     isModalOpen,
     closeModal,
   } = useProximity();
 
   const [savedNotice, setSavedNotice] = useState(false);
-
-  const progress = Math.min(100, Math.round((holdSeconds / HOLD_SECONDS_REQUIRED) * 100));
-  const remaining = Math.max(0, HOLD_SECONDS_REQUIRED - holdSeconds);
 
   const handleSaveToast = () => {
     playHapticSound('click');
@@ -57,7 +36,7 @@ export const ProximityModal: React.FC = () => {
       isOpen={isModalOpen}
       onClose={closeModal}
       title="Nearby Spark"
-      description={`Mutual close-range connect (~${DISTANCE_TARGET_CM}cm for ${HOLD_SECONDS_REQUIRED}s)`}
+      description="Instant detection with sound when another QuadAnon user turns discovery ON nearby."
       maxWidth="md"
     >
       <div className="space-y-4">
@@ -68,17 +47,17 @@ export const ProximityModal: React.FC = () => {
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl transition-colors ${
                 enabled
                   ? 'bg-[var(--accent-emerald)] text-white'
-                  : 'bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)]'
+                  : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]'
               }`}
             >
               <Radio size={20} className={enabled ? 'animate-pulse' : ''} />
             </div>
             <div>
               <div className="font-mono text-xs font-bold text-[var(--text)]">
-                {enabled ? 'Discovery Active' : 'Discovery Paused'}
+                {enabled ? 'Radar Active — Listening Live' : 'Radar OFF (Default)'}
               </div>
               <p className="text-[11px] text-[var(--muted)]">
-                Only connects when both users turn this ON
+                Alerts instantly with sound when another user enables Nearby
               </p>
             </div>
           </div>
@@ -102,10 +81,10 @@ export const ProximityModal: React.FC = () => {
           </button>
         </div>
 
-        {/* 15cm / 30s Interactive Radar Hold Area */}
+        {/* Instant Radar Display */}
         <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-5 text-center">
-          <div className="relative mx-auto mb-3 flex h-28 w-28 items-center justify-center">
-            {(enabled || isHoldingClose) && (
+          <div className="relative mx-auto mb-3 flex h-24 w-24 items-center justify-center">
+            {enabled && (
               <>
                 <span
                   aria-hidden="true"
@@ -114,92 +93,78 @@ export const ProximityModal: React.FC = () => {
                 <span
                   aria-hidden="true"
                   className="animate-pulse-ring absolute inset-3 rounded-full border-2 border-[var(--accent-coral)]"
-                  style={{ animationDelay: '0.6s' }}
+                  style={{ animationDelay: '0.55s' }}
                 />
               </>
             )}
 
             <button
               type="button"
-              disabled={!enabled}
-              onClick={() => {
-                playHapticSound('pop');
-                setHoldingClose(!isHoldingClose);
-              }}
-              className={`relative z-10 flex h-20 w-20 flex-col items-center justify-center rounded-full font-mono text-xs font-extrabold transition-transform active:scale-95 disabled:opacity-45 ${
-                isHoldingClose
-                  ? 'bg-[var(--accent-coral)] text-white shadow-lg'
-                  : 'bg-[var(--accent-emerald)] text-white shadow-md'
+              onClick={toggleEnabled}
+              className={`relative z-10 flex h-16 w-16 flex-col items-center justify-center rounded-full font-mono text-[10px] font-extrabold transition-transform active:scale-95 ${
+                enabled
+                  ? 'bg-[var(--accent-emerald)] text-white shadow-lg'
+                  : 'bg-[var(--surface-2)] text-[var(--muted)] border border-[var(--border)]'
               }`}
             >
-              {isHoldingClose ? (
-                <>
-                  <span className="text-lg leading-none">{remaining}s</span>
-                  <span className="text-[9px] uppercase opacity-90">Holding</span>
-                </>
-              ) : (
-                <>
-                  <Heart size={22} fill="currentColor" />
-                  <span className="mt-0.5 text-[9px] uppercase">15cm</span>
-                </>
-              )}
+              <Radio size={20} />
+              <span>{enabled ? 'LIVE' : 'OFF'}</span>
             </button>
           </div>
 
           <p className="font-mono text-xs font-bold text-[var(--text)]">
             {!enabled
-              ? 'Turn on Discovery to find nearby classmates'
-              : isHoldingClose
-              ? `Keep phones within ${DISTANCE_TARGET_CM}cm for ${remaining}s more...`
-              : `Tap to confirm phones are within ${DISTANCE_TARGET_CM}cm`}
+              ? 'Tap switch above to detect nearby QuadAnon users'
+              : peers.length > 0
+                ? `${peers.length} nearby QuadAnon ${peers.length === 1 ? 'user' : 'users'} detected!`
+                : 'Scanning live... you will hear a chime the moment someone appears.'}
           </p>
 
-          {/* Progress Bar */}
-          <div className="mx-auto mt-3 h-2.5 max-w-xs overflow-hidden rounded-full bg-[var(--surface-2)]">
-            <motion.div
-              animate={{ width: `${progress}%` }}
-              transition={{ duration: 0.35 }}
-              className="h-full rounded-full bg-[var(--accent-emerald)]"
-            />
-          </div>
-
-          {/* Nearby Peers List */}
           {enabled && (
             <div className="mt-4 text-left">
               <div className="mb-2 flex items-center justify-between font-mono text-[10px] font-semibold uppercase tracking-wide text-[var(--muted)]">
                 <span className="inline-flex items-center gap-1">
-                  <Users size={12} /> Active Nearby ({peers.length})
+                  <Users size={12} /> Detected Nearby ({peers.length})
                 </span>
-                <button
-                  type="button"
-                  onClick={triggerDemoSpark}
-                  className="text-[var(--accent-blue)] hover:underline"
-                >
-                  Preview Notification
-                </button>
+                <span className="text-[var(--accent-emerald)]">Live Only</span>
               </div>
               {peers.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[var(--border)] p-3 text-center text-[11px] text-[var(--muted)]">
-                  Waiting for another student on campus with Nearby Spark enabled...
+                  No real QuadAnon users detected nearby right now.
                 </div>
               ) : (
-                <div className="flex flex-wrap gap-2">
+                <div className="space-y-1.5">
                   {peers.map((peer) => {
                     const selected = (selectedPeerId || peers[0]?.id) === peer.id;
                     return (
-                      <button
+                      <div
                         key={peer.id}
-                        type="button"
-                        onClick={() => selectPeer(peer.id)}
-                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-mono transition-colors ${
+                        className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-mono ${
                           selected
-                            ? 'border-[var(--accent-emerald)] bg-[var(--accent-emerald)]/15 font-bold text-[var(--text)]'
+                            ? 'border-[var(--accent-emerald)] bg-[var(--accent-emerald)]/12 font-bold text-[var(--text)]'
                             : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]'
                         }`}
                       >
-                        <AvatarMask avatarStyle={peer.avatarStyle} size={20} />
-                        <span>@{peer.handle}</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => selectPeer(peer.id)}
+                          className="flex items-center gap-2"
+                        >
+                          <AvatarMask avatarStyle={peer.avatarStyle} size={24} />
+                          <span>@{peer.handle}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playHapticSound('dm');
+                            closeModal();
+                            navigate(`/dms?connect=${encodeURIComponent(peer.handle)}`);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-emerald)] px-3 py-1 text-[10px] font-bold text-white"
+                        >
+                          <Send size={10} /> Say Hi
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -235,7 +200,7 @@ export const ProximityModal: React.FC = () => {
             maxLength={200}
             value={customMessage}
             onChange={(e) => setCustomMessage(e.target.value)}
-            placeholder="Write a cute message sent when you connect..."
+            placeholder="Write a friendly message sent to nearby QuadAnon users..."
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent-emerald)]"
           />
           <div className="flex items-center justify-between">
@@ -252,14 +217,6 @@ export const ProximityModal: React.FC = () => {
             </button>
           </div>
         </div>
-
-        {/* Browser Hardware Note */}
-        <p className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[10px] leading-relaxed text-[var(--muted)]">
-          <Info size={13} className="mt-0.5 shrink-0 text-[var(--accent-sky)]" />
-          <span>
-            Web browsers can&apos;t measure exact 15cm physical distance directly without native UWB hardware, so both users confirm close range together for 30 seconds over real-time campus presence. No database tables are altered.
-          </span>
-        </p>
       </div>
     </Modal>
   );
@@ -292,10 +249,10 @@ export const ProximitySparkToast: React.FC = () => {
               </motion.div>
               <div>
                 <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--accent-coral)]">
-                  30s Close-Range Spark!
+                  Nearby QuadAnon User!
                 </div>
                 <h3 className="text-sm font-extrabold text-[var(--text)]">
-                  You & @{notification.peerHandle} connected!
+                  @{notification.peerHandle} is nearby
                 </h3>
               </div>
             </div>
@@ -325,7 +282,7 @@ export const ProximitySparkToast: React.FC = () => {
               }}
               className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent-emerald)] px-4 py-2 font-mono text-xs font-bold text-white transition-transform active:scale-95"
             >
-              <Send size={14} /> Say Hi in DMs
+              <Send size={14} /> Message @{notification.peerHandle}
             </button>
             <button
               type="button"

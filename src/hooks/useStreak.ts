@@ -22,13 +22,13 @@ function readStreak(): StreakData {
   const yesterday = getTodayKey(-1);
   const saved = safeStorage.getItem<StreakData | null>(STREAK_KEY, null);
   if (!saved) {
-    return { count: 1, best: 1, lastDate: today, todayActions: 0 };
+    return { count: 0, best: 0, lastDate: '', todayActions: 0 };
   }
   if (saved.lastDate === today) return saved;
-  if (saved.lastDate === yesterday) {
+  if (saved.lastDate === yesterday && saved.count > 0) {
     return { ...saved, todayActions: 0 };
   }
-  return { count: 0, best: saved.best || 1, lastDate: saved.lastDate, todayActions: 0 };
+  return { count: 0, best: saved.best || 0, lastDate: saved.lastDate, todayActions: 0 };
 }
 
 export function useStreak() {

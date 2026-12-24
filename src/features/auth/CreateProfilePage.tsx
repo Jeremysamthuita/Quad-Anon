@@ -201,6 +201,20 @@ export const CreateProfilePage: React.FC = () => {
     setSubmitError(null);
     setIsSubmitting(true);
     try {
+      // Check Supabase profiles to prevent issuing a username that is already taken
+      const { checkHandleAvailability } = await import('../../lib/profiles');
+      const availability = await checkHandleAvailability(
+        normalizedHandle,
+        institution.id,
+        authUserId ?? undefined
+      );
+      if (!availability.available) {
+        setHandleMessage(availability.message);
+        setSubmitError(availability.message);
+        setIsSubmitting(false);
+        return;
+      }
+
       await setProfile({
         id: authUserId ?? '',
         universityId: institution.id,
@@ -212,9 +226,12 @@ export const CreateProfilePage: React.FC = () => {
       });
       navigate('/whispers', { replace: true });
     } catch (error) {
-      console.warn('Notice while setting profile:', error);
-      // Gracefully continue so user can interact with all features
-      navigate('/whispers', { replace: true });
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Could not create profile. That username may already be taken.';
+      setSubmitError(msg);
+      setHandleMessage(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -264,7 +281,8 @@ export const CreateProfilePage: React.FC = () => {
             {/* University List */}
             <div className="flex items-center justify-between px-1 mb-2">
               <span className="text-[11px] font-semibold text-[var(--muted)] uppercase tracking-wider">
-                {filteredUniversities.length} {filteredUniversities.length === 1 ? 'Campus' : 'Campuses'} Found
+                {filteredUniversities.length}{' '}
+                {filteredUniversities.length === 1 ? 'Campus' : 'Campuses'} Found
               </span>
               {institution && (
                 <span className="text-[11px] text-[var(--accent)] font-medium flex items-center gap-1">
@@ -281,7 +299,9 @@ export const CreateProfilePage: React.FC = () => {
               ) : filteredUniversities.length === 0 ? (
                 <div className="px-4 py-8 text-center">
                   <Building2 className="mx-auto mb-2 text-[var(--muted)]" size={24} />
-                  <p className="text-sm font-semibold text-[var(--text)]">No campus matches found</p>
+                  <p className="text-sm font-semibold text-[var(--text)]">
+                    No campus matches found
+                  </p>
                   <p className="text-xs text-[var(--muted)] mt-1">
                     Try searching by university abbreviation (e.g. UON, CUK, KU, JKUAT)
                   </p>
@@ -341,7 +361,9 @@ export const CreateProfilePage: React.FC = () => {
                 onClick={() => setStep(2)}
                 className="w-full rounded-full bg-[var(--primary)] px-4 py-3 text-sm font-semibold text-white shadow-lg transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {institution ? `Continue with ${institution.shortCode}` : 'Select an institution to continue'}
+                {institution
+                  ? `Continue with ${institution.shortCode}`
+                  : 'Select an institution to continue'}
               </button>
             </div>
           </>
@@ -375,7 +397,10 @@ export const CreateProfilePage: React.FC = () => {
             {/* Handle Card */}
             <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm">
               <div className="mb-2 flex items-center justify-between">
-                <label htmlFor="handle" className="text-xs font-bold uppercase tracking-wider text-[var(--text)]">
+                <label
+                  htmlFor="handle"
+                  className="text-xs font-bold uppercase tracking-wider text-[var(--text)]"
+                >
                   Pseudonymous Handle
                 </label>
                 <button
@@ -565,8 +590,14 @@ export const CreateProfilePage: React.FC = () => {
 
                   {customPngData ? (
                     <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--accent)] bg-[var(--surface-2)] p-4 text-center">
-                      <AvatarMask avatarStyle={customPngData} size={64} className="mb-2 shadow-md" />
-                      <p className="text-xs font-semibold text-[var(--text)]">Custom Image Selected</p>
+                      <AvatarMask
+                        avatarStyle={customPngData}
+                        size={64}
+                        className="mb-2 shadow-md"
+                      />
+                      <p className="text-xs font-semibold text-[var(--text)]">
+                        Custom Image Selected
+                      </p>
                       <div className="mt-3 flex gap-2">
                         <button
                           type="button"
@@ -603,12 +634,11 @@ export const CreateProfilePage: React.FC = () => {
                     </button>
                   )}
 
-                  {uploadError && (
-                    <p className="mt-2 text-xs text-danger">{uploadError}</p>
-                  )}
+                  {uploadError && <p className="mt-2 text-xs text-danger">{uploadError}</p>}
 
                   <p className="mt-3 text-[11px] text-[var(--muted)]">
-                    Use an illustration, sticker, or abstract art. Do not upload a personal photo to maintain anonymity.
+                    Use an illustration, sticker, or abstract art. Do not upload a personal photo to
+                    maintain anonymity.
                   </p>
                 </div>
               )}

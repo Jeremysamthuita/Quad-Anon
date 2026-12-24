@@ -2,15 +2,29 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import jsQR from 'jsqr';
-import { QrCode, ScanLine, Copy, Check, Upload, Camera, CameraOff, AlertCircle } from 'lucide-react';
+import {
+  QrCode,
+  ScanLine,
+  Copy,
+  Check,
+  Upload,
+  Camera,
+  CameraOff,
+  AlertCircle,
+  Send,
+  BadgeCheck,
+  ArrowLeft,
+} from 'lucide-react';
 import { Modal } from '../../components/Modal';
+import { AvatarMask } from '../../components/AvatarMask';
 import { useAuth } from '../auth/AuthContext';
+import { lookupProfileByHandle, ProfilePreview } from '../../lib/profiles';
 import { playHapticSound } from '../../utils/sound';
 
 interface QRConnectModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConnectHandle: (handle: string) => void;
+  onConnectHandle: (handle: string, resolvedProfile?: ProfilePreview | null) => void;
   initialTab?: 'my-code' | 'scan';
 }
 
@@ -18,7 +32,6 @@ export function extractHandleFromQrPayload(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
-  // 1. Check URL query parameter ?connect=<handle>
   try {
     const url = new URL(trimmed);
     const param = url.searchParams.get('connect') || url.searchParams.get('handle');
@@ -27,11 +40,9 @@ export function extractHandleFromQrPayload(raw: string): string | null {
     // Not a full URL
   }
 
-  // 2. Check custom protocol quadanon://dm/<handle>
   const protoMatch = trimmed.match(/^quadanon:\/\/dm\/([a-zA-Z0-9._-]+)/i);
   if (protoMatch?.[1]) return protoMatch[1];
 
-  // 3. Plain @handle or handle fallback
   const cleaned = trimmed.replace(/^@/, '');
   if (/^[a-zA-Z0-9._-]{2,40}$/.test(cleaned)) {
     return cleaned;
@@ -52,6 +63,11 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
   const [scanError, setScanError] = useState<string | null>(null);
   const [pasteValue, setPasteValue] = useState('');
 
+  // Scanned user preview state
+  const [scannedHandle, setScannedHandle] = useState<string | null>(null);
+  const [scannedProfile, setScannedProfile] = useState<ProfilePreview | null>(null);
+  const [lookingUp, setLookingUp] = useState(false);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -68,6 +84,8 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
     if (isOpen) {
       setTab(initialTab);
       setScanError(null);
+      setScannedHandle(null);
+      setScannedProfile(null);
     } else {
       stopCamera();
     }
@@ -86,22 +104,27 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
     setCameraActive(false);
   };
 
-  const handleDecoded = (raw: string) => {
+  const handleDecoded = async (raw: string) => {
     const foundHandle = extractHandleFromQrPayload(raw);
     if (!foundHandle) {
       setScanError('That QR code does not look like a QuadAnon DM link.');
       return;
     }
     stopCamera();
-    playHapticSound('spark');
-    onConnectHandle(foundHandle);
-    onClose();
+    playHapticSound('spark', true);
+    setScannedHandle(foundHandle);
+    setLookingUp(true);
+    const resolved = await lookupProfileByHandle(foundHandle);
+    setScannedProfile(resolved);
+    setLookingUp(false);
   };
 
   const startCamera = async () => {
     setScanError(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setScanError('Camera access is not available in this browser. Upload a QR screenshot instead.');
+      setScanError(
+        'Camera access is not available in this browser. Upload a QR screenshot instead.'
+      );
       return;
     }
 
@@ -133,7 +156,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
           const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
           const code = jsQR(imageData.data, imageData.width, imageData.height);
           if (code?.data) {
-            handleDecoded(code.data);
+            void handleDecoded(code.data);
             return;
           }
         }
@@ -165,7 +188,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
         const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const code = jsQR(data.data, data.width, data.height);
         if (code?.data) {
-          handleDecoded(code.data);
+          void handleDecoded(code.data);
         } else {
           setScanError('No readable QR code found in that image. Try a clearer crop.');
         }
@@ -194,52 +217,106 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
         onClose();
       }}
       title="QR Connect"
-      description="Scan a classmate's QR code to open a Shadow DM — no handle typing needed."
+      description="Scan a classmate's QR code to view their profile and start a two-way Shadow DM."
       maxWidth="sm"
     >
       <div className="space-y-4">
         {/* Segmented Tabs */}
-        <div
-          role="tablist"
-          aria-label="QR connect options"
-          className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-1"
-        >
-          {[
-            { id: 'my-code', label: 'My QR Code', icon: QrCode },
-            { id: 'scan', label: 'Scan QR', icon: ScanLine },
-          ].map(({ id, label, icon: Icon }) => {
-            const active = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  playHapticSound('click');
-                  if (id !== 'scan') stopCamera();
-                  setTab(id as 'my-code' | 'scan');
-                  setScanError(null);
-                }}
-                className={`relative flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl font-mono text-xs font-bold transition-colors ${
-                  active ? 'text-white' : 'text-[var(--muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="qr-tab-pill"
-                    transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                    className="absolute inset-0 rounded-xl bg-[var(--accent-blue)]"
-                  />
-                )}
-                <Icon size={15} className="relative z-10" />
-                <span className="relative z-10">{label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {!scannedHandle && (
+          <div
+            role="tablist"
+            aria-label="QR connect options"
+            className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-1"
+          >
+            {[
+              { id: 'my-code', label: 'My QR Code', icon: QrCode },
+              { id: 'scan', label: 'Scan QR', icon: ScanLine },
+            ].map(({ id, label, icon: Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    playHapticSound('click');
+                    if (id !== 'scan') stopCamera();
+                    setTab(id as 'my-code' | 'scan');
+                    setScanError(null);
+                  }}
+                  className={`relative flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl font-mono text-xs font-bold transition-colors ${
+                    active ? 'text-white' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="qr-tab-pill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                      className="absolute inset-0 rounded-xl bg-[var(--accent-blue)]"
+                    />
+                  )}
+                  <Icon size={15} className="relative z-10" />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-        {tab === 'my-code' ? (
+        {/* Scanned User Preview Card */}
+        {scannedHandle ? (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="flex flex-col items-center space-y-4 rounded-2xl border-2 border-[var(--accent-emerald)] bg-[var(--surface-2)] p-6 text-center"
+          >
+            <div className="flex h-20 w-20 items-center justify-center rounded-full border-4 border-[var(--accent-emerald)] bg-[var(--surface)] shadow-md">
+              <AvatarMask avatarStyle={scannedProfile?.avatarStyle || 'cyber_neko'} size={54} />
+            </div>
+
+            <div>
+              <div className="inline-flex items-center gap-1 font-mono text-base font-extrabold text-[var(--text)]">
+                @{scannedProfile?.handle || scannedHandle}
+                {scannedProfile && (
+                  <BadgeCheck size={16} className="text-[var(--accent-emerald)]" />
+                )}
+              </div>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                {lookingUp
+                  ? 'Looking up QuadAnon profile...'
+                  : scannedProfile
+                    ? 'Verified QuadAnon user found! Messages go directly to their inbox.'
+                    : 'QR decoded. Ready to open a Shadow DM with this handle.'}
+              </p>
+            </div>
+
+            <div className="flex w-full gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setScannedHandle(null);
+                  setScannedProfile(null);
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 font-mono text-xs font-bold text-[var(--muted)]"
+              >
+                <ArrowLeft size={14} /> Back
+              </button>
+              <button
+                type="button"
+                disabled={lookingUp}
+                onClick={() => {
+                  playHapticSound('dm');
+                  onConnectHandle(scannedProfile?.handle || scannedHandle, scannedProfile);
+                  onClose();
+                }}
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent-emerald)] px-4 font-mono text-xs font-extrabold text-white shadow-md disabled:opacity-50"
+              >
+                <Send size={14} /> Message @{scannedProfile?.handle || scannedHandle}
+              </button>
+            </div>
+          </motion.div>
+        ) : tab === 'my-code' ? (
           <motion.div
             key="my-code"
             initial={{ opacity: 0, scale: 0.96 }}
@@ -260,7 +337,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
             <div>
               <div className="font-mono text-sm font-extrabold text-[var(--text)]">@{handle}</div>
               <p className="mt-1 text-xs text-[var(--muted)]">
-                Have a friend scan this with QuadAnon or their phone camera to start a Shadow DM.
+                Have a friend scan this to preview your profile and message you directly.
               </p>
             </div>
 
@@ -292,7 +369,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
               <canvas ref={canvasRef} className="hidden" />
 
               {!cameraActive && (
-                <div className="flex flex-col items-center justify-center py-8 space-y-2">
+                <div className="flex flex-col items-center justify-center space-y-2 py-8">
                   <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-emerald)] text-white">
                     <ScanLine size={24} />
                   </div>
@@ -300,7 +377,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
                     Ready to scan a friend&apos;s QR
                   </p>
                   <p className="max-w-[220px] text-[11px] text-[var(--muted)]">
-                    Point your camera at another student&apos;s QuadAnon QR code.
+                    Scanning reveals the exact user before opening your chat.
                   </p>
                 </div>
               )}
@@ -354,7 +431,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                handleDecoded(pasteValue);
+                void handleDecoded(pasteValue);
               }}
               className="flex items-center gap-2"
             >
@@ -362,7 +439,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
                 type="text"
                 value={pasteValue}
                 onChange={(e) => setPasteValue(e.target.value)}
-                placeholder="Or paste DM connect link..."
+                placeholder="Or paste DM connect link / @handle..."
                 className="min-h-[42px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-blue)]"
               />
               <button
@@ -370,7 +447,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
                 disabled={!pasteValue.trim()}
                 className="min-h-[42px] rounded-xl bg-[var(--accent-blue)] px-3 font-mono text-xs font-bold text-white disabled:opacity-45"
               >
-                Open
+                Find
               </button>
             </form>
           </motion.div>

@@ -22,13 +22,29 @@ export function getDiceBearAvatarUrl(collection: string, seed: string): string {
 
 export function generateRandomSeed(): string {
   const words = [
-    'cyber', 'neon', 'shadow', 'phantom', 'spark', 'vortex', 'glide',
-    'echo', 'stellar', 'astro', 'solar', 'aurora', 'pulse', 'glitch',
-    'nova', 'mystic', 'quartz', 'pixel', 'drift', 'lunar'
+    'cyber',
+    'neon',
+    'shadow',
+    'phantom',
+    'spark',
+    'vortex',
+    'glide',
+    'echo',
+    'stellar',
+    'astro',
+    'solar',
+    'aurora',
+    'pulse',
+    'glitch',
+    'nova',
+    'mystic',
+    'quartz',
+    'pixel',
+    'drift',
+    'lunar',
   ];
   const w1 = words[Math.floor(Math.random() * words.length)];
   const w2 = words[Math.floor(Math.random() * words.length)];
   const num = Math.floor(Math.random() * 900 + 100);
   return `${w1}_${w2}_${num}`;
 }
-

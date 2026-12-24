@@ -60,8 +60,8 @@ export const PrivacyPage: React.FC = () => {
             </div>
             <ul className="text-xs sm:text-sm text-text-secondary space-y-2 list-disc pl-4">
               <li>
-                <strong>Email addresses on your profile:</strong> Anonymous sign-in does not ask
-                for an email address, and your pseudonymous profile does not display one.
+                <strong>Email addresses on your profile:</strong> Anonymous sign-in does not ask for
+                an email address, and your pseudonymous profile does not display one.
               </li>
               <li>
                 <strong>Real student names or phone numbers:</strong> Profiles contain only handles
@@ -86,8 +86,8 @@ export const PrivacyPage: React.FC = () => {
           </div>
           <p className="text-xs text-text-secondary leading-relaxed">
             The database schema includes expiration fields and cleanup jobs for connected content.
-            The current feed and messaging interactions are demos, so do not treat their timers as
-            a guarantee that server data has been deleted.
+            The current feed and messaging interactions are demos, so do not treat their timers as a
+            guarantee that server data has been deleted.
           </p>
         </div>
       </div>

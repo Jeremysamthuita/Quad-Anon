@@ -81,9 +81,7 @@ export const LandingPage: React.FC = () => {
       {/* Top Bar */}
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-4 py-4 sm:px-8">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-blue)] text-white shadow-sm">
-            <MaskedMortarboardLogo size={24} />
-          </div>
+          <MaskedMortarboardLogo size={40} className="text-[var(--text)]" />
           <span className="font-mono text-sm font-extrabold tracking-tight text-[var(--text)]">
             QuadAnon
           </span>
@@ -151,7 +149,9 @@ export const LandingPage: React.FC = () => {
               transition={{ duration: 0.4, delay: 0.14 }}
               className="mx-auto mt-5 max-w-xl text-sm leading-6 text-[var(--muted)] sm:text-base lg:mx-0"
             >
-              A vibrant, pseudonymous campus network built for real student life. Drop short-lived Whispers, debate on The Quad, scan QR codes into Shadow DMs, shake your phone to throw a message, and spark mutual connections nearby.
+              A vibrant, pseudonymous campus network built for real student life. Drop short-lived
+              Whispers, debate on The Quad, scan QR codes into Shadow DMs, shake your phone to throw
+              a message, and spark mutual connections nearby.
             </motion.p>
 
             {/* Primary CTA + Trust badges */}
@@ -169,7 +169,13 @@ export const LandingPage: React.FC = () => {
                 whileTap={{ scale: 0.96 }}
                 className="inline-flex min-h-[52px] w-full sm:w-auto items-center justify-center gap-2.5 rounded-full bg-[var(--accent-blue)] px-8 py-3.5 font-mono text-sm font-extrabold text-white shadow-lg disabled:cursor-wait disabled:opacity-70"
               >
-                <span>{authReady ? (profile ? 'Open Campus Feed' : 'Enter QuadAnon') : 'Checking session...'}</span>
+                <span>
+                  {authReady
+                    ? profile
+                      ? 'Open Campus Feed'
+                      : 'Enter QuadAnon'
+                    : 'Checking session...'}
+                </span>
                 <ArrowRight size={18} />
               </motion.button>
 

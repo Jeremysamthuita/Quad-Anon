@@ -8,8 +8,7 @@ interface ReactionMeta {
   type: ReactionType;
   label: string;
   description: string;
-  icon: React.ComponentType<{ className?: string; size?: number }>;
-  activeBg: string;
+  icon: React.ComponentType<{ className?: string; size?: number; strokeWidth?: number }>;
   activeText: string;
   iconColor: string;
 }
@@ -20,8 +19,7 @@ export const REACTION_CONFIG: ReactionMeta[] = [
     label: 'Fire',
     description: 'This is lit or super relatable',
     icon: Flame,
-    activeBg: 'bg-[#F97316]',
-    activeText: 'text-white',
+    activeText: 'text-[#F97316]',
     iconColor: 'text-[#F97316]',
   },
   {
@@ -29,8 +27,7 @@ export const REACTION_CONFIG: ReactionMeta[] = [
     label: 'Dead',
     description: 'Too funny or unbelievable',
     icon: Skull,
-    activeBg: 'bg-[#475569]',
-    activeText: 'text-white',
+    activeText: 'text-[var(--text)]',
     iconColor: 'text-[var(--muted)]',
   },
   {
@@ -38,8 +35,7 @@ export const REACTION_CONFIG: ReactionMeta[] = [
     label: 'Cap',
     description: 'Friendly doubt or campus rumor',
     icon: GraduationCap,
-    activeBg: 'bg-[#0EA5E9]',
-    activeText: 'text-white',
+    activeText: 'text-[#0EA5E9]',
     iconColor: 'text-[#0EA5E9]',
   },
   {
@@ -47,8 +43,7 @@ export const REACTION_CONFIG: ReactionMeta[] = [
     label: 'Vibe',
     description: 'Playful laugh or cheeky take',
     icon: Smile,
-    activeBg: 'bg-[#F59E0B]',
-    activeText: 'text-neutral-950',
+    activeText: 'text-[#F59E0B]',
     iconColor: 'text-[#F59E0B]',
   },
   {
@@ -56,8 +51,7 @@ export const REACTION_CONFIG: ReactionMeta[] = [
     label: 'Facts',
     description: 'Pure truth — endorse this take',
     icon: BadgeCheck,
-    activeBg: 'bg-[#10B981]',
-    activeText: 'text-white',
+    activeText: 'text-[#10B981]',
     iconColor: 'text-[#10B981]',
   },
 ];
@@ -69,12 +63,7 @@ interface ReactionBarProps {
   compact?: boolean;
 }
 
-export const ReactionBar: React.FC<ReactionBarProps> = ({
-  reactions,
-  userReaction,
-  onToggle,
-  compact = false,
-}) => {
+export const ReactionBar: React.FC<ReactionBarProps> = ({ reactions, userReaction, onToggle }) => {
   const [burstType, setBurstType] = useState<ReactionType | null>(null);
 
   const handleClick = (type: ReactionType) => {
@@ -86,8 +75,8 @@ export const ReactionBar: React.FC<ReactionBarProps> = ({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {REACTION_CONFIG.map(({ type, label, description, icon: Icon, activeBg, activeText, iconColor }) => {
+    <div className="flex flex-nowrap items-center gap-2 sm:gap-3">
+      {REACTION_CONFIG.map(({ type, label, description, icon: Icon, activeText, iconColor }) => {
         const isSelected = userReaction === type;
         const count = reactions[type] || 0;
         const isBursting = burstType === type;
@@ -97,32 +86,35 @@ export const ReactionBar: React.FC<ReactionBarProps> = ({
             <motion.button
               type="button"
               onClick={() => handleClick(type)}
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.88 }}
+              whileHover={{ y: -1.5 }}
+              whileTap={{ scale: 0.85 }}
               aria-label={`${label} reaction (${count})`}
               aria-pressed={isSelected}
-              className={`relative inline-flex items-center gap-1.5 rounded-xl border font-mono text-xs font-semibold transition-colors ${
-                compact ? 'min-h-[38px] px-2.5 py-1' : 'min-h-[42px] px-3 py-1.5'
-              } ${
+              className={`relative inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full p-1 font-mono text-[11px] transition-colors ${
                 isSelected
-                  ? `${activeBg} ${activeText} border-transparent shadow-sm`
-                  : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+                  ? `${activeText} font-extrabold`
+                  : 'font-semibold text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
               <motion.span
                 key={`${type}-${isSelected ? 'on' : 'off'}`}
-                initial={{ scale: 0.75, rotate: -10 }}
-                animate={{ scale: 1, rotate: 0 }}
+                initial={{ scale: 0.75 }}
+                animate={{ scale: isSelected ? 1.15 : 1 }}
                 transition={{ type: 'spring', stiffness: 520, damping: 18 }}
                 className="inline-flex items-center"
               >
-                <Icon size={14} className={isSelected ? activeText : iconColor} aria-hidden="true" />
+                <Icon
+                  size={15}
+                  strokeWidth={isSelected ? 2.6 : 1.9}
+                  className={isSelected ? activeText : iconColor}
+                  aria-hidden="true"
+                />
               </motion.span>
               <motion.span
                 key={count}
-                initial={{ y: -4, opacity: 0.4 }}
+                initial={{ y: -3, opacity: 0.4 }}
                 animate={{ y: 0, opacity: 1 }}
-                transition={{ duration: 0.18 }}
+                transition={{ duration: 0.16 }}
               >
                 {count}
               </motion.span>
@@ -132,12 +124,12 @@ export const ReactionBar: React.FC<ReactionBarProps> = ({
                   <motion.span
                     aria-hidden="true"
                     initial={{ scale: 0.5, opacity: 1, y: 0 }}
-                    animate={{ scale: 1.5, opacity: 0, y: -22 }}
+                    animate={{ scale: 1.5, opacity: 0, y: -20 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.42, ease: 'easeOut' }}
                     className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 text-[var(--accent-coral)]"
                   >
-                    <Heart size={12} fill="currentColor" />
+                    <Heart size={11} fill="currentColor" />
                   </motion.span>
                 )}
               </AnimatePresence>

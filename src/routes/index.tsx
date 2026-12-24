@@ -56,14 +56,70 @@ export const AppRouter: React.FC = () => {
             <Route path="/create-profile" element={<NewProfileRoute />} />
             <Route element={<AppLayout />}>
               <Route path="/privacy" element={<PrivacyPage />} />
-              <Route path="/whispers" element={<ProtectedRoute><WhispersFeed /></ProtectedRoute>} />
-              <Route path="/quad" element={<ProtectedRoute><QuadFeed /></ProtectedRoute>} />
-              <Route path="/dms" element={<ProtectedRoute><ShadowDMsPage /></ProtectedRoute>} />
-              <Route path="/dms/:conversationId" element={<ProtectedRoute><ShadowDMsPage /></ProtectedRoute>} />
-              <Route path="/radar" element={<ProtectedRoute><RadarDashboard /></ProtectedRoute>} />
-              <Route path="/library" element={<ProtectedRoute><LibraryCatalog /></ProtectedRoute>} />
-              <Route path="/delete-account" element={<ProtectedRoute><DeleteAccountPage /></ProtectedRoute>} />
-              <Route path="/admin" element={<ProtectedRoute><AdminDashboard /></ProtectedRoute>} />
+              <Route
+                path="/whispers"
+                element={
+                  <ProtectedRoute>
+                    <WhispersFeed />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/quad"
+                element={
+                  <ProtectedRoute>
+                    <QuadFeed />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/dms"
+                element={
+                  <ProtectedRoute>
+                    <ShadowDMsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/dms/:conversationId"
+                element={
+                  <ProtectedRoute>
+                    <ShadowDMsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/radar"
+                element={
+                  <ProtectedRoute>
+                    <RadarDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/library"
+                element={
+                  <ProtectedRoute>
+                    <LibraryCatalog />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/delete-account"
+                element={
+                  <ProtectedRoute>
+                    <DeleteAccountPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <ProtectedRoute>
+                    <AdminDashboard />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Routes>

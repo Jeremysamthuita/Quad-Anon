@@ -16,12 +16,12 @@
   --color-border-glass: var(--border);
   --color-border-glass-strong: var(--border-strong);
 
-  --color-bubblegum: var(--accent-blue);     /* Quad primary solid cobalt */
-  --color-mint: var(--accent-emerald);       /* DMs / Connect solid emerald */
-  --color-lavender: var(--accent-teal);      /* Shadow DMs solid teal */
-  --color-cyan: var(--accent-sky);           /* Info / QR solid sky blue */
-  --color-peach: var(--accent-coral);        /* Whispers solid coral orange */
-  --color-lemon: var(--accent-amber);        /* Streaks / Spark solid amber gold */
+  --color-bubblegum: var(--accent-blue); /* Quad primary solid cobalt */
+  --color-mint: var(--accent-emerald); /* DMs / Connect solid emerald */
+  --color-lavender: var(--accent-teal); /* Shadow DMs solid teal */
+  --color-cyan: var(--accent-sky); /* Info / QR solid sky blue */
+  --color-peach: var(--accent-coral); /* Whispers solid coral orange */
+  --color-lemon: var(--accent-amber); /* Streaks / Spark solid amber gold */
 
   --color-text-primary: var(--text);
   --color-text-secondary: var(--muted);
@@ -36,31 +36,31 @@
 :root.dark {
   color-scheme: dark;
 
-  --bg: #0F1115;
-  --surface-subtle: #14171C;
-  --surface: #181C22;
+  --bg: #0f1115;
+  --surface-subtle: #14171c;
+  --surface: #181c22;
   --surface-2: #222730;
-  --border: #2E3540;
-  --border-strong: #434C5C;
+  --border: #2e3540;
+  --border-strong: #434c5c;
 
-  --text: #F4F6F9;
-  --muted: #A9B2C0;
+  --text: #f4f6f9;
+  --muted: #a9b2c0;
   --text-subtle: #788294;
 
   /* Vibrant Solid Accent Colors (No Gradients, No Neon Purple) */
-  --accent-blue: #3B82F6;
-  --accent-coral: #F97316;
-  --accent-emerald: #10B981;
-  --accent-teal: #14B8A6;
-  --accent-sky: #0EA5E9;
-  --accent-amber: #F59E0B;
-  --accent-crimson: #EF4444;
-  --accent-rose: #F43F5E;
+  --accent-blue: #3b82f6;
+  --accent-coral: #f97316;
+  --accent-emerald: #10b981;
+  --accent-teal: #14b8a6;
+  --accent-sky: #0ea5e9;
+  --accent-amber: #f59e0b;
+  --accent-crimson: #ef4444;
+  --accent-rose: #f43f5e;
 
   --primary: var(--accent-blue);
   --accent: var(--accent-coral);
   --bubble: var(--surface-2);
-  --bubble-me: #0D9488;
+  --bubble-me: #0d9488;
   --warn: var(--accent-amber);
   --danger: var(--accent-crimson);
 
@@ -72,8 +72,8 @@
   --text-secondary: var(--muted);
   --text-muted: var(--text-subtle);
 
-  --tooltip-bg: #F4F6F9;
-  --tooltip-text: #0F1115;
+  --tooltip-bg: #f4f6f9;
+  --tooltip-text: #0f1115;
   --shadow-card: 0 8px 24px -12px rgba(0, 0, 0, 0.55);
   --shadow-float: 0 14px 36px -14px rgba(0, 0, 0, 0.65);
 }
@@ -82,31 +82,31 @@
 :root.light {
   color-scheme: light;
 
-  --bg: #F4F6F9;
-  --surface-subtle: #ECEFF4;
-  --surface: #FFFFFF;
-  --surface-2: #E8ECF2;
-  --border: #D3DAE4;
-  --border-strong: #B4BECC;
+  --bg: #f4f6f9;
+  --surface-subtle: #eceff4;
+  --surface: #ffffff;
+  --surface-2: #e8ecf2;
+  --border: #d3dae4;
+  --border-strong: #b4becc;
 
-  --text: #0F172A;
+  --text: #0f172a;
   --muted: #475569;
-  --text-subtle: #64748B;
+  --text-subtle: #64748b;
 
   /* Same vibrant solid family tuned for sharp contrast on light surfaces */
-  --accent-blue: #2563EB;
-  --accent-coral: #EA580C;
+  --accent-blue: #2563eb;
+  --accent-coral: #ea580c;
   --accent-emerald: #059669;
-  --accent-teal: #0D9488;
-  --accent-sky: #0284C7;
-  --accent-amber: #D97706;
-  --accent-crimson: #DC2626;
-  --accent-rose: #E11D48;
+  --accent-teal: #0d9488;
+  --accent-sky: #0284c7;
+  --accent-amber: #d97706;
+  --accent-crimson: #dc2626;
+  --accent-rose: #e11d48;
 
   --primary: var(--accent-blue);
   --accent: var(--accent-coral);
-  --bubble: #E8ECF2;
-  --bubble-me: #0D9488;
+  --bubble: #e8ecf2;
+  --bubble-me: #0d9488;
   --warn: var(--accent-amber);
   --danger: var(--accent-crimson);
 
@@ -118,8 +118,8 @@
   --text-secondary: var(--muted);
   --text-muted: var(--text-subtle);
 
-  --tooltip-bg: #0F172A;
-  --tooltip-text: #F8FAFC;
+  --tooltip-bg: #0f172a;
+  --tooltip-text: #f8fafc;
   --shadow-card: 0 6px 20px -10px rgba(15, 23, 42, 0.14);
   --shadow-float: 0 12px 32px -12px rgba(15, 23, 42, 0.2);
 }
@@ -128,7 +128,9 @@ html {
   background: var(--bg);
   color: var(--text);
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 0.22s ease, color 0.22s ease;
+  transition:
+    background-color 0.22s ease,
+    color 0.22s ease;
 }
 
 body {
@@ -139,7 +141,9 @@ body {
   font-family: var(--font-sans);
   font-weight: 500;
   overflow-x: hidden;
-  transition: background-color 0.22s ease, color 0.22s ease;
+  transition:
+    background-color 0.22s ease,
+    color 0.22s ease;
 }
 
 * {
@@ -172,7 +176,10 @@ a:focus-visible {
   border: 1px solid var(--border);
   border-radius: 20px;
   box-shadow: var(--shadow-card);
-  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
 }
 
 @utility glass-edge {
@@ -211,7 +218,8 @@ a:focus-visible {
 }
 
 @keyframes soft-float {
-  0%, 100% {
+  0%,
+  100% {
     transform: translateY(0px);
   }
   50% {

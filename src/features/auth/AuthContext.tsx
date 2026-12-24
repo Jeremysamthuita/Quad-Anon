@@ -83,7 +83,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setAuthUserId(localProfile.id);
     }
 
-
     const bootstrapAuth = async () => {
       if (!isSupabaseConfigured) {
         if (isMounted) setAuthReady(true);
@@ -123,7 +122,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (isMounted && !localProfile) {
           const msg = error instanceof Error ? error.message : String(error);
           if (msg.toLowerCase().includes('anonymous')) {
-            setAuthError('Note: Anonymous sign-ins are not enabled in your Supabase Auth dashboard yet. You can still test the app locally!');
+            setAuthError(
+              'Note: Anonymous sign-ins are not enabled in your Supabase Auth dashboard yet. You can still test the app locally!'
+            );
           }
         }
       } finally {
@@ -146,7 +147,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     let finalUserId = authUserId || nextProfile.id;
     if (!finalUserId) {
-      finalUserId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `usr_${Date.now()}`;
+      finalUserId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `usr_${Date.now()}`;
     }
 
     const profileToSave: Profile = {
@@ -154,51 +158,79 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       id: finalUserId,
     };
 
-    // Attempt saving to Supabase if configured
+    // Persist profile to Supabase so profiles, whispers, posts, and DMs share a real auth.users FK
     if (isSupabaseConfigured) {
+      let currentUserId = authUserId;
       try {
-        let currentUserId = authUserId;
-        if (!currentUserId) {
-          const { data: sessData } = await supabase.auth.getSession();
-          if (sessData?.session?.user) {
-            currentUserId = sessData.session.user.id;
-          } else {
-            const { data: anonData } = await supabase.auth.signInAnonymously();
-            if (anonData?.user) currentUserId = anonData.user.id;
+        const { data: sessData } = await supabase.auth.getSession();
+        if (sessData?.session?.user) {
+          currentUserId = sessData.session.user.id;
+        } else {
+          const { data: anonData, error: anonError } = await supabase.auth.signInAnonymously();
+          if (anonError) {
+            throw new Error(
+              `Supabase Anonymous Sign-In failed: ${anonError.message}. Enable Anonymous Sign-Ins under Supabase Dashboard → Authentication → Providers.`
+            );
           }
-        }
-
-        if (currentUserId) {
-          profileToSave.id = currentUserId;
-          const { data, error } = await supabase
-            .from('profiles')
-            .upsert(
-              {
-                id: currentUserId,
-                university_id: profileToSave.universityId,
-                handle: profileToSave.handle,
-                avatar_style: profileToSave.avatarStyle,
-              },
-              { onConflict: 'id' }
-            )
-            .select('id, university_id, handle, avatar_style, role, created_at, banned_at')
-            .single();
-
-          if (!error && data) {
-            const synced = toProfile(data);
-            setAuthUserId(currentUserId);
-            setProfileState(synced);
-            safeStorage.setItem('quadanon.profile', synced);
-            setAuthError(null);
-            return;
-          }
+          if (anonData?.user) currentUserId = anonData.user.id;
         }
       } catch (err) {
-        console.warn('Could not persist profile to Supabase database, falling back to local session:', err);
+        const msg = err instanceof Error ? err.message : String(err);
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+
+      if (!currentUserId) {
+        const msg =
+          'No active Supabase Auth session. Enable Anonymous Sign-Ins in Supabase Dashboard → Authentication → Providers.';
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+
+      const { resolveUniversityId } = await import('../../lib/profiles');
+      const matchedCampus = DEFAULT_UNIVERSITIES.find((u) => u.id === profileToSave.universityId);
+      const realUniversityId = await resolveUniversityId(
+        profileToSave.universityId,
+        matchedCampus?.shortCode
+      );
+      profileToSave.id = currentUserId;
+      profileToSave.universityId = realUniversityId;
+      const { data, error } = await supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: currentUserId,
+            university_id: realUniversityId,
+            handle: profileToSave.handle,
+            avatar_style: profileToSave.avatarStyle,
+          },
+          { onConflict: 'id' }
+        )
+        .select('id, university_id, handle, avatar_style, role, created_at, banned_at')
+        .single();
+
+      if (error) {
+        if (error.code === '23505' || error.message.toLowerCase().includes('duplicate')) {
+          throw new Error(
+            `@${profileToSave.handle} is already taken. Please choose another username.`
+          );
+        }
+        const msg = `Database profile save failed (${error.code || 'error'}): ${error.message}`;
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+
+      if (data) {
+        const synced = toProfile(data);
+        setAuthUserId(currentUserId);
+        setProfileState(synced);
+        safeStorage.setItem('quadanon.profile', synced);
+        setAuthError(null);
+        return;
       }
     }
 
-    // Local fallback persistence
+    // Local fallback persistence (only when Supabase env vars are not configured)
     setAuthUserId(profileToSave.id);
     setProfileState(profileToSave);
     safeStorage.setItem('quadanon.profile', profileToSave);

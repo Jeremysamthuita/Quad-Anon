@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Conversation, DirectMessage } from '../../types';
@@ -8,6 +8,14 @@ import { IconTooltip } from '../../components/IconTooltip';
 import { QRConnectModal } from './QRConnectModal';
 import { useShakeGesture } from '../../hooks/useShakeGesture';
 import { useStreak } from '../../hooks/useStreak';
+import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+import {
+  fetchProfilesMap,
+  lookupProfileByHandle,
+  searchProfilesByHandle,
+  ProfilePreview,
+  triggerExpiredCleanup,
+} from '../../lib/profiles';
 import { formatRelativeTime, generateId } from '../../lib/utils';
 import { playHapticSound } from '../../utils/sound';
 import {
@@ -19,66 +27,386 @@ import {
   QrCode,
   ScanLine,
   Smartphone,
+  CheckCheck,
+  Ghost,
+  Search,
+  Loader2,
+  UserCheck,
+  Reply,
+  X,
+  Mic,
+  Square,
+  Play,
+  Gift,
+  Eye,
+  EyeOff,
+  Sparkles,
 } from 'lucide-react';
+
+interface RichMessage extends DirectMessage {
+  replyTo?: { sender: string; text: string };
+  reactions?: string[];
+  isRedPacket?: boolean;
+  packetOpened?: boolean;
+  voiceDurationSec?: number;
+  voiceUrl?: string;
+}
+
+interface RichConversation extends Conversation {
+  isSynced?: boolean;
+}
+
+const QUICK_REACTIONS = ['🔥', '😂', '❤️', '👏', '😮'];
+const RED_PACKET_PROMPTS = [
+  'Compliment drop: You bring seriously good energy to campus.',
+  'Icebreaker: What is one song that gets you through late-night study?',
+  'Hot take check: Library 3rd floor or union gazebos for reading?',
+  'Mini dare: Share your current study snack in 3 words.',
+];
 
 export const ShadowDMsPage: React.FC = () => {
   const { profile, campus } = useAuth();
   const { recordAction } = useStreak();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversations, setConversations] = useState<RichConversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [isNewChatOpen, setIsNewChatOpen] = useState(false);
   const [isQrOpen, setIsQrOpen] = useState(false);
   const [qrTab, setQrTab] = useState<'my-code' | 'scan'>('my-code');
   const [targetHandle, setTargetHandle] = useState('');
+  const [userSearchResults, setUserSearchResults] = useState<ProfilePreview[]>([]);
+  const [isSearchingUsers, setIsSearchingUsers] = useState(false);
+  const [selectedProfile, setSelectedProfile] = useState<ProfilePreview | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [selectedTTL, setSelectedTTL] = useState<'snap' | '1h' | '24h' | '1w'>('24h');
   const [messageText, setMessageText] = useState('');
-  const [messages, setMessages] = useState<Record<string, DirectMessage[]>>({});
+  const [messages, setMessages] = useState<Record<string, RichMessage[]>>({});
+  const [replyingTo, setReplyingTo] = useState<RichMessage | null>(null);
   const [isThrowingMsg, setIsThrowingMsg] = useState(false);
+  const [sendAsViewOnce, setSendAsViewOnce] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Notes status bar (empty by default until user posts)
+  const [myNote, setMyNote] = useState('');
+  const [isEditingNote, setIsEditingNote] = useState(false);
+  const [noteInput, setNoteInput] = useState('');
+
+  // Voice Note
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(null), 2200);
   };
 
-  const openOrCreateByHandle = useCallback(
-    (rawHandle: string, ttl: 'snap' | '1h' | '24h' | '1w' = '24h') => {
-      const cleaned = rawHandle.trim().replace(/^@/, '');
-      if (!cleaned) return;
+  // Load real conversations from Supabase so BOTH sender and recipient see the exact thread
+  const loadConversations = useCallback(async () => {
+    if (!isSupabaseConfigured || !profile) return;
+    try {
+      const { data: myMemberships } = await supabase
+        .from('conversation_members')
+        .select('conversation_id')
+        .eq('user_id', profile.id);
 
-      setConversations((prev) => {
-        const existing = prev.find(
-          (c) => c.participantHandle.toLowerCase() === cleaned.toLowerCase()
-        );
-        if (existing) {
-          setActiveConversationId(existing.id);
-          return prev;
-        }
-        const newConv: Conversation = {
-          id: generateId(),
-          universityId: campus.id,
-          participantId: generateId(),
-          participantHandle: cleaned,
-          participantAvatar: 'cyber_neko',
-          unreadCount: 0,
-          ttlDuration: ttl,
-          createdAt: new Date().toISOString(),
-        };
-        setActiveConversationId(newConv.id);
-        return [newConv, ...prev];
+      const convIds = (myMemberships || []).map((m) => m.conversation_id);
+      if (convIds.length === 0) return;
+
+      const [{ data: convRows }, { data: allMembers }, { data: msgRows }] = await Promise.all([
+        supabase
+          .from('conversations')
+          .select('*')
+          .in('id', convIds)
+          .order('updated_at', { ascending: false }),
+        supabase
+          .from('conversation_members')
+          .select('conversation_id, user_id')
+          .in('conversation_id', convIds),
+        supabase
+          .from('messages')
+          .select('*')
+          .in('conversation_id', convIds)
+          .gt('expires_at', new Date().toISOString())
+          .order('created_at', { ascending: true }),
+      ]);
+
+      const peerIds = (allMembers || [])
+        .filter((m) => m.user_id !== profile.id)
+        .map((m) => m.user_id);
+      const profilesMap = await fetchProfilesMap(peerIds);
+
+      const msgByConv: Record<string, RichMessage[]> = {};
+      (msgRows || []).forEach((row) => {
+        if (!msgByConv[row.conversation_id]) msgByConv[row.conversation_id] = [];
+        const isMine = row.sender_id === profile.id;
+        msgByConv[row.conversation_id].push({
+          id: row.id,
+          conversationId: row.conversation_id,
+          senderId: row.sender_id,
+          senderHandle: isMine ? profile.handle : profilesMap[row.sender_id]?.handle || 'Peer',
+          content: row.content,
+          mediaType: row.media_type,
+          mediaUrl: row.media_url || undefined,
+          expiresAt: row.expires_at,
+          viewOnce: row.view_once,
+          viewedAt: row.viewed_at,
+          readAt: row.read_at,
+          createdAt: row.created_at,
+          isRedPacket: row.content.startsWith('[PACKET] '),
+          packetOpened: false,
+          reactions: [],
+        });
       });
+
+      const mappedConvs: RichConversation[] = (convRows || []).map((c) => {
+        const peerMember = (allMembers || []).find(
+          (m) => m.conversation_id === c.id && m.user_id !== profile.id
+        );
+        const peer = peerMember ? profilesMap[peerMember.user_id] : undefined;
+        const convMsgs = msgByConv[c.id] || [];
+        const last = convMsgs[convMsgs.length - 1];
+        return {
+          id: c.id,
+          universityId: c.university_id,
+          participantId: peer?.id || peerMember?.user_id || '',
+          participantHandle: peer?.handle || 'CampusPeer',
+          participantAvatar: peer?.avatarStyle || 'cyber_neko',
+          lastMessage: last
+            ? last.viewOnce
+              ? '[View-once snap]'
+              : last.content.replace(/^\[PACKET\] /, '[Mystery Packet] ')
+            : undefined,
+          lastMessageTime: last ? formatRelativeTime(last.createdAt) : undefined,
+          unreadCount: 0,
+          ttlDuration: c.ttl_duration,
+          createdAt: c.created_at,
+          isSynced: true,
+        };
+      });
+
+      setMessages((prev) => ({ ...prev, ...msgByConv }));
+      setConversations((prev) => {
+        const localUnsynced = prev.filter(
+          (p) => !p.isSynced && !mappedConvs.some((m) => m.id === p.id)
+        );
+        return [...mappedConvs, ...localUnsynced];
+      });
+    } catch {
+      // keep existing UI state
+    }
+  }, [profile]);
+
+  useEffect(() => {
+    void triggerExpiredCleanup();
+    void loadConversations();
+
+    const pruneInterval = window.setInterval(() => {
+      const now = Date.now();
+      setMessages((prev) => {
+        const next: Record<string, RichMessage[]> = {};
+        Object.entries(prev).forEach(([cid, list]) => {
+          next[cid] = list.filter((m) => new Date(m.expiresAt).getTime() > now);
+        });
+        return next;
+      });
+      void triggerExpiredCleanup();
+    }, 30000);
+
+    if (!isSupabaseConfigured || !profile) {
+      return () => window.clearInterval(pruneInterval);
+    }
+
+    // Real-time two-way DM listener: receives messages and read receipts live
+    const channel = supabase
+      .channel(`quadanon:dms:${profile.id}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, () => {
+        playHapticSound('dm');
+        void loadConversations();
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, () => {
+        void loadConversations();
+      })
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'conversation_members' },
+        () => void loadConversations()
+      )
+      .subscribe();
+
+    return () => {
+      window.clearInterval(pruneInterval);
+      void supabase.removeChannel(channel);
+    };
+  }, [profile, loadConversations]);
+
+  // Debounced live search of real QuadAnon profiles in Supabase
+  useEffect(() => {
+    if (!isNewChatOpen) return;
+    const trimmed = targetHandle.trim().replace(/^@/, '');
+    setSearchError(null);
+    if (!trimmed) {
+      setUserSearchResults([]);
+      setIsSearchingUsers(false);
+      return;
+    }
+    setIsSearchingUsers(true);
+    const timer = window.setTimeout(() => {
+      void searchProfilesByHandle(trimmed, profile?.id).then((results) => {
+        setUserSearchResults(results);
+        setIsSearchingUsers(false);
+      });
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [isNewChatOpen, targetHandle, profile?.id]);
+
+  // Mark incoming messages as truly read in Supabase when recipient opens the chat
+  const markConversationRead = useCallback(
+    async (convId: string) => {
+      if (!isSupabaseConfigured || !profile) return;
+      const nowIso = new Date().toISOString();
+      try {
+        await supabase
+          .from('messages')
+          .update({ read_at: nowIso })
+          .eq('conversation_id', convId)
+          .neq('sender_id', profile.id)
+          .is('read_at', null);
+
+        setMessages((prev) => ({
+          ...prev,
+          [convId]: (prev[convId] || []).map((m) =>
+            m.senderId !== profile.id && !m.readAt ? { ...m, readAt: nowIso } : m
+          ),
+        }));
+      } catch {
+        // RLS or network may prevent update; keep UI accurate to DB state
+      }
     },
-    [campus.id]
+    [profile]
   );
 
-  // Auto-connect when arriving via QR code link or Proximity Spark (?connect=<handle>)
+  useEffect(() => {
+    if (activeConversationId) {
+      void markConversationRead(activeConversationId);
+    }
+  }, [activeConversationId, messages[activeConversationId || '']?.length, markConversationRead]);
+
+  // Open or create a real 2-way Supabase conversation by @handle or QR profile
+  const openOrCreateByHandle = useCallback(
+    async (
+      rawHandle: string,
+      ttl: 'snap' | '1h' | '24h' | '1w' = '24h',
+      resolved?: ProfilePreview | null
+    ): Promise<boolean> => {
+      const cleaned = rawHandle.trim().replace(/^@/, '');
+      if (!cleaned) return false;
+
+      // 1. Resolve recipient strictly from Supabase — NO imaginary/local users allowed
+      const targetProfile = resolved ?? (await lookupProfileByHandle(cleaned));
+
+      if (!isSupabaseConfigured || !profile) {
+        showToast('Database connection required for DMs');
+        return false;
+      }
+
+      if (!targetProfile) {
+        const msg = `No QuadAnon user "@${cleaned}" exists in the database.`;
+        setSearchError(msg);
+        showToast(msg);
+        return false;
+      }
+
+      if (targetProfile.id === profile.id) {
+        const msg = 'You cannot start a DM with yourself.';
+        setSearchError(msg);
+        showToast(msg);
+        return false;
+      }
+
+      // 2. Check existing conversations first
+      const existing = conversations.find(
+        (c) =>
+          c.participantId === targetProfile.id ||
+          c.participantHandle.toLowerCase() === targetProfile.handle.toLowerCase()
+      );
+      if (existing) {
+        setActiveConversationId(existing.id);
+        return true;
+      }
+
+      try {
+        // Reuse existing shared conversation in Supabase if one already exists
+        const { data: myConvs } = await supabase
+          .from('conversation_members')
+          .select('conversation_id')
+          .eq('user_id', profile.id);
+        const { data: peerConvs } = await supabase
+          .from('conversation_members')
+          .select('conversation_id')
+          .eq('user_id', targetProfile.id);
+
+        const mySet = new Set((myConvs || []).map((c) => c.conversation_id));
+        const shared = (peerConvs || []).find((c) => mySet.has(c.conversation_id));
+
+        if (shared) {
+          await loadConversations();
+          setActiveConversationId(shared.conversation_id);
+          return true;
+        }
+
+        // Create a real point-to-point 2-way conversation in Supabase
+        const { data: createdConv, error: convErr } = await supabase
+          .from('conversations')
+          .insert({ university_id: targetProfile.universityId || campus.id, ttl_duration: ttl })
+          .select('id, created_at')
+          .single();
+
+        if (convErr || !createdConv?.id) {
+          showToast('Could not create conversation in database');
+          return false;
+        }
+
+        const { error: memErr } = await supabase.from('conversation_members').insert([
+          { conversation_id: createdConv.id, user_id: profile.id },
+          { conversation_id: createdConv.id, user_id: targetProfile.id },
+        ]);
+        if (memErr) {
+          showToast('Could not link recipient to conversation');
+          return false;
+        }
+
+        const newConv: RichConversation = {
+          id: createdConv.id,
+          universityId: targetProfile.universityId || campus.id,
+          participantId: targetProfile.id,
+          participantHandle: targetProfile.handle,
+          participantAvatar: targetProfile.avatarStyle,
+          unreadCount: 0,
+          ttlDuration: ttl,
+          createdAt: createdConv.created_at,
+          isSynced: true,
+        };
+        setConversations((prev) => [newConv, ...prev.filter((c) => c.id !== newConv.id)]);
+        setActiveConversationId(newConv.id);
+        return true;
+      } catch {
+        showToast('Database error opening chat');
+        return false;
+      }
+    },
+    [campus.id, conversations, loadConversations, profile]
+  );
+
+  // Handle ?connect=<handle> from QR codes or Nearby Spark alerts
   useEffect(() => {
     const connectHandle = searchParams.get('connect');
     if (connectHandle) {
       playHapticSound('spark');
-      openOrCreateByHandle(connectHandle);
+      void openOrCreateByHandle(connectHandle);
       showToast(`Connected with @${connectHandle.replace(/^@/, '')}`);
       const next = new URLSearchParams(searchParams);
       next.delete('connect');
@@ -90,60 +418,64 @@ export const ShadowDMsPage: React.FC = () => {
   const activeConversation = conversations.find((c) => c.id === activeConversationId);
   const activeMessages = activeConversationId ? messages[activeConversationId] || [] : [];
 
-  const handleStartConversation = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!targetHandle.trim()) return;
-    playHapticSound('click');
-    openOrCreateByHandle(targetHandle, selectedTTL);
-    setIsNewChatOpen(false);
-    setTargetHandle('');
-  };
-
-  const dispatchMessage = (viaThrow = false) => {
-    if (!messageText.trim() || !activeConversationId) return;
-
+  const appendMessage = async (newMsg: RichMessage, preview: string, viaThrow = false) => {
+    if (!activeConversationId) return;
     playHapticSound(viaThrow ? 'throw' : 'dm');
     recordAction();
 
-    const durationMs = {
-      snap: 60 * 1000,
-      '1h': 60 * 60 * 1000,
-      '24h': 24 * 60 * 60 * 1000,
-      '1w': 7 * 24 * 60 * 60 * 1000,
-    }[activeConversation?.ttlDuration || '24h'];
+    const targetConv = conversations.find((c) => c.id === activeConversationId);
 
-    const newMsg: DirectMessage = {
-      id: generateId(),
-      conversationId: activeConversationId,
-      senderId: profile?.id || 'anon',
-      senderHandle: profile?.handle || 'CampusStudent',
-      content: messageText.trim(),
-      expiresAt: new Date(Date.now() + durationMs).toISOString(),
-      viewOnce: activeConversation?.ttlDuration === 'snap',
-      viewedAt: null,
-      readAt: null,
-      createdAt: new Date().toISOString(),
-    };
+    // Persist directly to Supabase so recipient receives it live (or queue offline!)
+    if (isSupabaseConfigured && profile && targetConv?.isSynced) {
+      const dmPayload = {
+        conversation_id: activeConversationId,
+        sender_id: profile.id,
+        content: newMsg.isRedPacket ? `[PACKET] ${newMsg.content}` : newMsg.content,
+        media_type: newMsg.mediaType || 'text',
+        expires_at: newMsg.expiresAt,
+        view_once: newMsg.viewOnce,
+      };
+      if (!navigator.onLine) {
+        const { enqueueOfflineItem } = await import('../../lib/offlineQueue');
+        enqueueOfflineItem('dm', dmPayload);
+      } else {
+        try {
+          const { data: inserted, error } = await supabase
+            .from('messages')
+            .insert(dmPayload)
+            .select('id')
+            .maybeSingle();
+          if (error) {
+            const { enqueueOfflineItem } = await import('../../lib/offlineQueue');
+            enqueueOfflineItem('dm', dmPayload);
+          } else if (inserted?.id) {
+            newMsg.id = inserted.id;
+          }
+        } catch {
+          const { enqueueOfflineItem } = await import('../../lib/offlineQueue');
+          enqueueOfflineItem('dm', dmPayload);
+        }
+      }
+    }
 
     const commit = () => {
       setMessages((prev) => ({
         ...prev,
-        [activeConversationId]: [...(prev[activeConversationId] || []), newMsg],
+        [activeConversationId]: [
+          ...(prev[activeConversationId] || []).filter((m) => m.id !== newMsg.id),
+          newMsg,
+        ],
       }));
-
       setConversations((prev) =>
         prev.map((c) =>
           c.id === activeConversationId
-            ? {
-                ...c,
-                lastMessage: newMsg.viewOnce ? '[View-once snap]' : newMsg.content,
-                lastMessageTime: 'just now',
-              }
+            ? { ...c, lastMessage: preview, lastMessageTime: 'just now' }
             : c
         )
       );
-
       setMessageText('');
+      setReplyingTo(null);
+      setSendAsViewOnce(false);
       setIsThrowingMsg(false);
       if (viaThrow) showToast('DM thrown!');
     };
@@ -156,20 +488,157 @@ export const ShadowDMsPage: React.FC = () => {
     }
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
-    e.preventDefault();
-    dispatchMessage(false);
+  const dispatchMessage = (viaThrow = false) => {
+    if (!messageText.trim() || !activeConversationId) return;
+    const isSnap = sendAsViewOnce || activeConversation?.ttlDuration === 'snap';
+    const durationMs = {
+      snap: 60 * 1000,
+      '1h': 60 * 60 * 1000,
+      '24h': 24 * 60 * 60 * 1000,
+      '1w': 7 * 24 * 60 * 60 * 1000,
+    }[activeConversation?.ttlDuration || '24h'];
+
+    void appendMessage(
+      {
+        id: generateId(),
+        conversationId: activeConversationId,
+        senderId: profile?.id || 'anon',
+        senderHandle: profile?.handle || 'CampusStudent',
+        content: messageText.trim(),
+        expiresAt: new Date(Date.now() + durationMs).toISOString(),
+        viewOnce: isSnap,
+        viewedAt: null,
+        readAt: null,
+        createdAt: new Date().toISOString(),
+        replyTo: replyingTo
+          ? { sender: replyingTo.senderHandle, text: replyingTo.content }
+          : undefined,
+        reactions: [],
+      },
+      isSnap ? '[View-once snap]' : messageText.trim(),
+      viaThrow
+    );
   };
 
-  // Shake device like throwing to send the typed DM
+  const sendIcebreakerPacket = () => {
+    if (!activeConversationId) return;
+    const prompt = RED_PACKET_PROMPTS[Math.floor(Math.random() * RED_PACKET_PROMPTS.length)];
+    playHapticSound('spark');
+    void appendMessage(
+      {
+        id: generateId(),
+        conversationId: activeConversationId,
+        senderId: profile?.id || 'anon',
+        senderHandle: profile?.handle || 'CampusStudent',
+        content: prompt,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        viewOnce: false,
+        viewedAt: null,
+        readAt: null,
+        createdAt: new Date().toISOString(),
+        isRedPacket: true,
+        packetOpened: false,
+        reactions: [],
+      },
+      '[Mystery Icebreaker Packet]'
+    );
+  };
+
+  const startVoice = async () => {
+    if (!activeConversationId) return;
+    setRecordSeconds(0);
+    audioChunksRef.current = [];
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      mediaRecorderRef.current = mr;
+      mr.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      mr.onstop = () => {
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const url = URL.createObjectURL(blob);
+        stream.getTracks().forEach((t) => t.stop());
+        void appendMessage(
+          {
+            id: generateId(),
+            conversationId: activeConversationId,
+            senderId: profile?.id || 'anon',
+            senderHandle: profile?.handle || 'CampusStudent',
+            content: 'Voice note',
+            mediaType: 'voice',
+            voiceUrl: url,
+            voiceDurationSec: Math.max(1, recordSeconds),
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            viewOnce: false,
+            viewedAt: null,
+            readAt: null,
+            createdAt: new Date().toISOString(),
+            reactions: [],
+          },
+          '[Voice note]'
+        );
+      };
+      mr.start();
+      setIsRecording(true);
+      recordTimerRef.current = window.setInterval(() => setRecordSeconds((s) => s + 1), 1000);
+    } catch {
+      void appendMessage(
+        {
+          id: generateId(),
+          conversationId: activeConversationId,
+          senderId: profile?.id || 'anon',
+          senderHandle: profile?.handle || 'CampusStudent',
+          content: 'Voice note',
+          mediaType: 'voice',
+          voiceDurationSec: 4,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          viewOnce: false,
+          viewedAt: null,
+          readAt: null,
+          createdAt: new Date().toISOString(),
+          reactions: [],
+        },
+        '[Voice note]'
+      );
+      showToast('Mic unavailable — sent demo voice note');
+    }
+  };
+
+  const stopVoice = () => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecording(false);
+  };
+
+  const toggleMsgReaction = (msgId: string, emoji: string) => {
+    if (!activeConversationId) return;
+    playHapticSound('pop');
+    setMessages((prev) => ({
+      ...prev,
+      [activeConversationId]: (prev[activeConversationId] || []).map((m) => {
+        if (m.id !== msgId) return m;
+        const curr = m.reactions || [];
+        return {
+          ...m,
+          reactions: curr.includes(emoji) ? curr.filter((e) => e !== emoji) : [...curr, emoji],
+        };
+      }),
+    }));
+  };
+
   useShakeGesture({
     enabled: Boolean(activeConversationId && messageText.trim()),
     onShake: () => dispatchMessage(true),
   });
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-8.25rem)] min-h-[520px] max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-lg">
-      {/* Feedback Toast */}
+    <div className="mx-auto flex h-[calc(100vh-8.25rem)] min-h-[540px] max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-lg">
       <AnimatePresence>
         {toast && (
           <motion.div
@@ -183,24 +652,23 @@ export const ShadowDMsPage: React.FC = () => {
         )}
       </AnimatePresence>
 
-      <div className="flex flex-1 flex-col md:flex-row min-h-0">
-        {/* Left Side: Conversation List */}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        {/* Sidebar */}
         <aside
           aria-label="Direct message conversations"
           className={`flex w-full flex-col border-r border-[var(--border)] md:w-80 ${
             activeConversationId ? 'hidden md:flex' : 'flex'
           }`}
         >
-          {/* List Header */}
           <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] p-4">
             <div className="min-w-0">
               <h1 className="font-mono text-sm font-extrabold text-[var(--text)]">Shadow DMs</h1>
-              <p className="font-mono text-[11px] text-[var(--muted)]">
-                Disappearing chats · QR connect
+              <p className="font-mono text-[10px] text-[var(--muted)]">
+                Two-way real-time · QR connect
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
-              <IconTooltip label="QR Connect" description="Show your QR or scan a friend's">
+            <div className="flex shrink-0 items-center gap-2">
+              <IconTooltip label="QR Connect" description="Show or scan a DM QR code">
                 <button
                   type="button"
                   onClick={() => {
@@ -208,56 +676,97 @@ export const ShadowDMsPage: React.FC = () => {
                     setQrTab('my-code');
                     setIsQrOpen(true);
                   }}
-                  aria-label="Open QR Connect"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-sky)] text-white transition-transform active:scale-95"
+                  className="flex h-8 w-8 items-center justify-center text-[var(--accent-sky)] transition-opacity hover:opacity-80"
                 >
-                  <QrCode size={17} />
+                  <QrCode size={18} />
                 </button>
               </IconTooltip>
-              <IconTooltip label="New Chat" description="Start a DM using a handle">
+              <IconTooltip label="New Chat" description="Search & message a real user">
                 <button
                   type="button"
                   onClick={() => {
                     playHapticSound('click');
+                    setSearchError(null);
+                    setSelectedProfile(null);
+                    setTargetHandle('');
+                    setUserSearchResults([]);
                     setIsNewChatOpen(true);
                   }}
-                  aria-label="Start new shadow direct message"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-emerald)] text-white transition-transform active:scale-95"
+                  className="flex h-8 w-8 items-center justify-center text-[var(--accent-emerald)] transition-opacity hover:opacity-80"
                 >
-                  <Plus size={18} />
+                  <Plus size={20} />
                 </button>
               </IconTooltip>
             </div>
           </div>
 
-          {/* List Items */}
+          {/* 24h Note */}
+          <div className="border-b border-[var(--border)] p-3">
+            {isEditingNote ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setMyNote(noteInput.trim().slice(0, 60));
+                  setIsEditingNote(false);
+                  playHapticSound('click');
+                }}
+                className="flex gap-1.5"
+              >
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  placeholder="Write a 24h note..."
+                  className="min-h-[36px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] text-[var(--text)] outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[var(--accent-emerald)] px-3 font-mono text-[11px] font-bold text-white"
+                >
+                  Post
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setNoteInput(myNote);
+                  setIsEditingNote(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-left text-xs"
+              >
+                <Sparkles size={14} className="shrink-0 text-[var(--accent-amber)]" />
+                <span className="truncate font-mono text-[11px] text-[var(--text)]">
+                  {myNote ? `Your Note: "${myNote}"` : 'Leave a disappearing 24h Note...'}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Conversation List */}
           <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
             {conversations.length === 0 ? (
               <div className="flex flex-col items-center justify-center space-y-3 p-6 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-emerald)]/15 text-[var(--accent-emerald)]">
-                  <Send size={22} aria-hidden="true" />
-                </div>
-                <p className="font-mono text-xs font-bold text-[var(--text)]">No open Shadow DMs</p>
-                <p className="text-[11px] text-[var(--muted)]">
-                  Scan a classmate&apos;s QR code to connect instantly without typing handles.
-                </p>
-                <div className="flex flex-wrap justify-center gap-2 pt-1">
+                <Send size={22} className="text-[var(--accent-emerald)]" />
+                <p className="font-mono text-xs font-bold text-[var(--text)]">No active DMs</p>
+                <div className="flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setQrTab('scan');
                       setIsQrOpen(true);
                     }}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--accent-sky)] px-4 py-1.5 font-mono text-[11px] font-bold text-white"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--accent-sky)] px-4 font-mono text-[11px] font-bold text-white"
                   >
-                    <ScanLine size={14} /> Scan QR
+                    <ScanLine size={13} /> Scan QR
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsNewChatOpen(true)}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--accent-emerald)] px-4 py-1.5 font-mono text-[11px] font-bold text-white"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--accent-emerald)] px-4 font-mono text-[11px] font-bold text-white"
                   >
-                    <Plus size={14} /> By Handle
+                    <Plus size={13} /> New Chat
                   </button>
                 </div>
               </div>
@@ -265,15 +774,14 @@ export const ShadowDMsPage: React.FC = () => {
               conversations.map((conv) => {
                 const isSelected = conv.id === activeConversationId;
                 return (
-                  <motion.button
+                  <button
                     key={conv.id}
                     type="button"
-                    whileTap={{ scale: 0.98 }}
                     onClick={() => {
                       playHapticSound('click');
                       setActiveConversationId(conv.id);
                     }}
-                    className={`flex min-h-[56px] w-full items-center gap-3 rounded-2xl p-3 text-left transition-colors ${
+                    className={`flex min-h-[56px] w-full items-center gap-3 rounded-2xl p-3 text-left ${
                       isSelected
                         ? 'border border-[var(--accent-emerald)] bg-[var(--accent-emerald)]/12 font-bold'
                         : 'border border-transparent hover:bg-[var(--surface-2)]'
@@ -287,40 +795,36 @@ export const ShadowDMsPage: React.FC = () => {
                         <span className="truncate font-bold text-[var(--text)]">
                           @{conv.participantHandle}
                         </span>
-                        <span className="shrink-0 rounded bg-[var(--surface-2)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
-                          {conv.ttlDuration}
-                        </span>
+                        <span className="text-[10px] text-[var(--muted)]">{conv.ttlDuration}</span>
                       </div>
                       <p className="mt-0.5 truncate font-mono text-[11px] font-normal text-[var(--muted)]">
-                        {conv.lastMessage || 'Ready to whisper...'}
+                        {conv.lastMessage || 'Start a discreet chat...'}
                       </p>
                     </div>
-                  </motion.button>
+                  </button>
                 );
               })
             )}
           </div>
         </aside>
 
-        {/* Right Side: Active Chat View */}
+        {/* Active Chat */}
         <section
           aria-label="Active conversation"
-          className={`flex flex-1 flex-col bg-[var(--bg)] min-h-0 ${
+          className={`flex min-h-0 flex-1 flex-col bg-[var(--bg)] ${
             !activeConversationId ? 'hidden md:flex' : 'flex'
           }`}
         >
           {activeConversation ? (
             <>
-              {/* Chat Header */}
               <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => setActiveConversationId(null)}
-                    aria-label="Back to conversations"
-                    className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] md:hidden"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--muted)] md:hidden"
                   >
-                    <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                    <ArrowLeft size={20} />
                   </button>
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-emerald)] font-mono text-xs font-extrabold text-white">
                     {activeConversation.participantHandle.slice(0, 1).toUpperCase()}
@@ -330,63 +834,210 @@ export const ShadowDMsPage: React.FC = () => {
                       @{activeConversation.participantHandle}
                     </h2>
                     <p className="flex items-center gap-1 font-mono text-[10px] text-[var(--muted)]">
-                      <Clock className="h-3 w-3 text-[var(--accent-amber)]" aria-hidden="true" />
-                      <span>Deletes after: {activeConversation.ttlDuration}</span>
+                      <Clock size={10} className="text-[var(--accent-amber)]" />
+                      <span>
+                        {activeConversation.isSynced ? 'Live synced' : 'Local preview'} ·{' '}
+                        {activeConversation.ttlDuration}
+                      </span>
                     </p>
                   </div>
                 </div>
 
-                <IconTooltip label="My QR Code" description="Show your DM QR code">
+                <IconTooltip label="Send Mystery Packet" description="Send an icebreaker card">
                   <button
                     type="button"
-                    onClick={() => {
-                      setQrTab('my-code');
-                      setIsQrOpen(true);
-                    }}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-[11px] font-bold text-[var(--text)] hover:border-[var(--accent-sky)]"
+                    onClick={sendIcebreakerPacket}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--accent-crimson)] px-3 font-mono text-[11px] font-bold text-white"
                   >
-                    <QrCode size={14} className="text-[var(--accent-sky)]" />
-                    <span className="hidden sm:inline">QR</span>
+                    <Gift size={14} /> <span className="hidden sm:inline">Packet</span>
                   </button>
                 </IconTooltip>
               </div>
 
-              {/* Chat Messages */}
               <div className="flex-1 space-y-3 overflow-y-auto p-4">
                 {activeMessages.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center space-y-2 p-6 text-center font-mono text-xs text-[var(--muted)]">
-                    <Clock className="h-6 w-6 text-[var(--accent-amber)]" aria-hidden="true" />
-                    <p className="font-bold text-[var(--text)]">No messages yet</p>
+                    <Gift size={24} className="text-[var(--accent-crimson)]" />
+                    <p className="font-bold text-[var(--text)]">
+                      Chat with @{activeConversation.participantHandle}
+                    </p>
                     <p className="max-w-xs text-[11px]">
-                      Type below and tap Send — or shake your phone to throw your message.
+                      Messages deliver directly to their inbox and auto-delete when the timer ends.
                     </p>
                   </div>
                 ) : (
                   <AnimatePresence initial={false}>
-                    {activeMessages.map((msg) => {
+                    {activeMessages.map((msg, idx) => {
                       const isMine = msg.senderId === profile?.id;
+                      const displayContent = msg.content.replace(/^\[PACKET\] /, '');
+                      const hasPeerReplyAfter = activeMessages
+                        .slice(idx + 1)
+                        .some((m) => m.senderId !== profile?.id);
+                      const readMs = msg.readAt ? new Date(msg.readAt).getTime() : 0;
+                      const isGhosted =
+                        isMine &&
+                        Boolean(msg.readAt) &&
+                        !hasPeerReplyAfter &&
+                        Date.now() - readMs >= 2 * 60 * 60 * 1000;
+                      const isSeen = isMine && Boolean(msg.readAt) && !isGhosted;
                       return (
                         <motion.div
                           key={msg.id}
-                          initial={{ opacity: 0, y: 14, scale: 0.94, x: isMine ? 16 : -16 }}
-                          animate={{ opacity: 1, y: 0, scale: 1, x: 0 }}
-                          transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                          className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                          initial={{ opacity: 0, y: 12, scale: 0.95 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          className={`group flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                         >
-                          <div className="mb-0.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--muted)]">
-                            <span>@{msg.senderHandle}</span>
-                            <span>·</span>
+                          {msg.replyTo && (
+                            <div className="mb-1 max-w-[80%] rounded-lg border-l-2 border-[var(--accent-emerald)] bg-[var(--surface-2)] px-2 py-1 text-[10px] text-[var(--muted)]">
+                              Replying to @{msg.replyTo.sender}: {msg.replyTo.text}
+                            </div>
+                          )}
+
+                          {msg.isRedPacket ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playHapticSound('spark');
+                                setMessages((prev) => ({
+                                  ...prev,
+                                  [activeConversationId]: (prev[activeConversationId] || []).map(
+                                    (m) => (m.id === msg.id ? { ...m, packetOpened: true } : m)
+                                  ),
+                                }));
+                              }}
+                              className={`max-w-[82%] rounded-2xl p-4 text-left shadow-md ${
+                                msg.packetOpened
+                                  ? 'border border-[var(--accent-crimson)] bg-[var(--surface)] text-[var(--text)]'
+                                  : 'bg-[var(--accent-crimson)] text-white'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 font-mono text-xs font-extrabold">
+                                <Gift size={16} />
+                                {msg.packetOpened
+                                  ? 'Icebreaker Opened!'
+                                  : 'Mystery Packet · Tap to Open'}
+                              </div>
+                              {msg.packetOpened && (
+                                <p className="mt-2 text-xs leading-relaxed">{displayContent}</p>
+                              )}
+                            </button>
+                          ) : msg.viewOnce && !msg.viewedAt ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                playHapticSound('snap');
+                                const viewedAt = new Date().toISOString();
+                                if (isSupabaseConfigured && activeConversation.isSynced) {
+                                  await supabase
+                                    .from('messages')
+                                    .update({ viewed_at: viewedAt })
+                                    .eq('id', msg.id);
+                                }
+                                setMessages((prev) => ({
+                                  ...prev,
+                                  [activeConversationId]: (prev[activeConversationId] || []).map(
+                                    (m) => (m.id === msg.id ? { ...m, viewedAt } : m)
+                                  ),
+                                }));
+                              }}
+                              className="inline-flex items-center gap-2 rounded-2xl bg-[var(--accent-amber)] px-4 py-2.5 font-mono text-xs font-extrabold text-neutral-950"
+                            >
+                              <Eye size={14} /> Tap to View-Once Snap
+                            </button>
+                          ) : msg.mediaType === 'voice' ? (
+                            <div
+                              className={`inline-flex items-center gap-3 rounded-2xl px-3.5 py-2.5 ${
+                                isMine
+                                  ? 'bg-[var(--accent-teal)] text-white'
+                                  : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (msg.voiceUrl) new Audio(msg.voiceUrl).play().catch(() => {});
+                                  else playHapticSound('dm');
+                                }}
+                                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/20"
+                              >
+                                <Play size={14} fill="currentColor" />
+                              </button>
+                              <div className="font-mono text-xs font-bold">
+                                Voice Note · 0:{String(msg.voiceDurationSec || 4).padStart(2, '0')}
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-sm ${
+                                isMine
+                                  ? 'rounded-br-sm bg-[var(--accent-teal)] font-semibold text-white'
+                                  : 'rounded-bl-sm border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
+                              }`}
+                            >
+                              {displayContent}
+                            </div>
+                          )}
+
+                          <div className="mt-1 flex flex-nowrap items-center gap-2 font-mono text-[10px] text-[var(--muted)]">
                             <span>{formatRelativeTime(msg.createdAt)}</span>
+                            {isMine && isGhosted && (
+                              <span
+                                className="inline-flex shrink-0 items-center gap-0.5 font-bold text-[var(--accent-crimson)]"
+                                title={`Opened ${formatRelativeTime(msg.readAt!)} with no reply`}
+                              >
+                                <Ghost size={11} /> Ghosted
+                              </span>
+                            )}
+                            {isMine && isSeen && (
+                              <span
+                                className="inline-flex shrink-0 items-center gap-0.5 font-bold text-[var(--accent-emerald)]"
+                                title={`Opened ${formatRelativeTime(msg.readAt!)}`}
+                              >
+                                <CheckCheck size={12} /> Seen
+                              </span>
+                            )}
+                            {isMine && !msg.readAt && (
+                              <span
+                                className="inline-flex shrink-0 items-center gap-0.5 text-[var(--muted)]"
+                                title="Delivered to recipient's inbox"
+                              >
+                                <CheckCheck size={12} /> Delivered
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setReplyingTo(msg)}
+                              className="inline-flex shrink-0 items-center gap-0.5 hover:text-[var(--text)]"
+                            >
+                              <Reply size={11} /> Reply
+                            </button>
+                            <div className="hidden items-center gap-1 group-hover:flex">
+                              {QUICK_REACTIONS.map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => toggleMsgReaction(msg.id, emoji)}
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
                           </div>
-                          <div
-                            className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-sm ${
-                              isMine
-                                ? 'rounded-br-sm bg-[var(--accent-teal)] font-semibold text-white'
-                                : 'rounded-bl-sm border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
-                            }`}
-                          >
-                            {msg.content}
-                          </div>
+
+                          {msg.reactions && msg.reactions.length > 0 && (
+                            <div className="mt-1 flex gap-1">
+                              {msg.reactions.map((e) => (
+                                <button
+                                  key={e}
+                                  type="button"
+                                  onClick={() => toggleMsgReaction(msg.id, e)}
+                                  className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px]"
+                                >
+                                  {e}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </motion.div>
                       );
                     })}
@@ -394,54 +1045,109 @@ export const ShadowDMsPage: React.FC = () => {
                 )}
               </div>
 
-              {/* Chat Input */}
+              {replyingTo && (
+                <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--surface-2)] px-4 py-2 text-xs">
+                  <span className="truncate font-mono text-[11px] text-[var(--muted)]">
+                    Replying to @{replyingTo.senderHandle}: {replyingTo.content}
+                  </span>
+                  <button type="button" onClick={() => setReplyingTo(null)}>
+                    <X size={14} className="text-[var(--muted)]" />
+                  </button>
+                </div>
+              )}
+
               <form
-                onSubmit={handleSendMessage}
-                className={`flex items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] p-3 ${
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  dispatchMessage(false);
+                }}
+                className={`flex items-center gap-1.5 border-t border-[var(--border)] bg-[var(--surface)] p-2.5 sm:p-3 ${
                   isThrowingMsg ? 'animate-throw-out' : ''
                 }`}
               >
+                <IconTooltip
+                  label={sendAsViewOnce ? 'View-Once ON' : 'Normal DM'}
+                  description="Toggle view-once snap"
+                  position="top"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSendAsViewOnce(!sendAsViewOnce)}
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                      sendAsViewOnce
+                        ? 'border-[var(--accent-amber)] bg-[var(--accent-amber)] text-neutral-950'
+                        : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)]'
+                    }`}
+                  >
+                    {sendAsViewOnce ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </IconTooltip>
+
                 <input
                   type="text"
                   value={messageText}
                   onChange={(e) => setMessageText(e.target.value)}
-                  placeholder="Write a disappearing DM..."
-                  className="min-h-[44px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-emerald)]"
+                  placeholder={
+                    isRecording
+                      ? `Recording 0:${String(recordSeconds).padStart(2, '0')}...`
+                      : `Message @${activeConversation.participantHandle}...`
+                  }
+                  className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 font-mono text-xs text-[var(--text)] outline-none"
                 />
 
-                <IconTooltip label="Throw DM" description="Shake your phone or tap to throw-send" position="top">
+                <IconTooltip
+                  label={isRecording ? 'Stop & Send' : 'Voice Note'}
+                  description="Send a voice DM"
+                  position="top"
+                >
+                  <button
+                    type="button"
+                    onClick={isRecording ? stopVoice : startVoice}
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ${
+                      isRecording
+                        ? 'bg-[var(--accent-crimson)] animate-pulse'
+                        : 'bg-[var(--accent-blue)]'
+                    }`}
+                  >
+                    {isRecording ? <Square size={15} fill="currentColor" /> : <Mic size={16} />}
+                  </button>
+                </IconTooltip>
+
+                <IconTooltip
+                  label="Throw DM"
+                  description="Shake or tap to throw-send"
+                  position="top"
+                >
                   <button
                     type="button"
                     disabled={!messageText.trim()}
                     onClick={() => dispatchMessage(true)}
-                    aria-label="Throw send DM"
-                    className="flex min-h-[44px] w-[44px] items-center justify-center rounded-xl border border-[var(--accent-amber)] bg-[var(--accent-amber)]/15 text-[var(--accent-amber)] disabled:opacity-40"
+                    className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent-amber)] bg-[var(--accent-amber)]/15 text-[var(--accent-amber)] disabled:opacity-40 sm:flex"
                   >
-                    <Smartphone size={17} />
+                    <Smartphone size={16} />
                   </button>
                 </IconTooltip>
 
                 <button
                   type="submit"
                   disabled={!messageText.trim()}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-emerald)] px-4 py-2.5 font-mono text-xs font-extrabold text-white transition-transform active:scale-95 disabled:opacity-40"
-                  aria-label="Send message"
+                  className="flex h-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-emerald)] px-3.5 font-mono text-xs font-extrabold text-white disabled:opacity-40"
                 >
-                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Send</span>
+                  <Send size={14} />
                 </button>
               </form>
             </>
           ) : (
             <div className="flex h-full flex-col items-center justify-center space-y-3 p-8 text-center">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent-sky)] text-white shadow-sm">
-                <MessageSquare className="h-7 w-7" aria-hidden="true" />
+                <MessageSquare size={26} />
               </div>
               <h2 className="font-mono text-sm font-extrabold text-[var(--text)]">
-                Select or Scan to Chat
+                Your Private Campus Inbox
               </h2>
               <p className="max-w-xs text-xs text-[var(--muted)]">
-                Pick a peer from the list, show your QR code, or scan a friend&apos;s QR code to connect instantly.
+                Scan a friend&apos;s QR code to view their profile and message them directly in real
+                time.
               </p>
               <button
                 type="button"
@@ -449,7 +1155,7 @@ export const ShadowDMsPage: React.FC = () => {
                   setQrTab('my-code');
                   setIsQrOpen(true);
                 }}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--accent-sky)] px-5 py-2 font-mono text-xs font-bold text-white shadow-sm"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--accent-sky)] px-5 py-2 font-mono text-xs font-bold text-white"
               >
                 <QrCode size={16} /> Show My QR Code
               </button>
@@ -458,95 +1164,152 @@ export const ShadowDMsPage: React.FC = () => {
         </section>
       </div>
 
-      {/* New Chat Modal */}
+      {/* New Chat Modal — Real DB Users Only */}
       <Modal
         isOpen={isNewChatOpen}
         onClose={() => setIsNewChatOpen(false)}
         title="Start Shadow DM"
-        description="Connect by handle or switch to QR Connect."
+        description="Search and select a real QuadAnon user from the database."
       >
-        <form onSubmit={handleStartConversation} className="space-y-4">
-          <div>
-            <label className="mb-1 block font-mono text-xs font-bold text-[var(--text)]">
-              Recipient Handle
-            </label>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!selectedProfile) {
+              setSearchError('Select an existing QuadAnon user from the search list.');
+              return;
+            }
+            const ok = await openOrCreateByHandle(
+              selectedProfile.handle,
+              selectedTTL,
+              selectedProfile
+            );
+            if (ok) {
+              setIsNewChatOpen(false);
+              setTargetHandle('');
+              setSelectedProfile(null);
+              setUserSearchResults([]);
+              setSearchError(null);
+            }
+          }}
+          className="space-y-3"
+        >
+          <div className="relative">
+            <Search
+              size={14}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+            />
             <input
               type="text"
               value={targetHandle}
-              onChange={(e) => setTargetHandle(e.target.value)}
-              placeholder="e.g. CyberNeko"
-              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-emerald)]"
-              required
+              onChange={(e) => {
+                setTargetHandle(e.target.value);
+                setSelectedProfile(null);
+                setSearchError(null);
+              }}
+              placeholder="Search username (e.g. Cyber...)"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] py-2 pl-9 pr-9 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-emerald)]"
             />
+            {isSearchingUsers && (
+              <Loader2
+                size={14}
+                className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-[var(--muted)]"
+              />
+            )}
           </div>
 
-          <div>
-            <label className="mb-1 block font-mono text-xs font-bold text-[var(--text)]">
-              Disappearance Timer
-            </label>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {[
-                { id: 'snap', label: 'View Once' },
-                { id: '1h', label: '1 Hour' },
-                { id: '24h', label: '24 Hours' },
-                { id: '1w', label: '1 Week' },
-              ].map((ttl) => (
+          <div className="max-h-44 space-y-1 overflow-y-auto">
+            {targetHandle.trim() && !isSearchingUsers && userSearchResults.length === 0 && (
+              <p className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 font-mono text-[11px] text-[var(--muted)]">
+                No QuadAnon user found matching &ldquo;{targetHandle.trim()}&rdquo;.
+              </p>
+            )}
+            {userSearchResults.map((u) => {
+              const isPicked = selectedProfile?.id === u.id;
+              return (
                 <button
-                  key={ttl.id}
+                  key={u.id}
                   type="button"
-                  onClick={() => setSelectedTTL(ttl.id as 'snap' | '1h' | '24h' | '1w')}
-                  className={`min-h-[44px] rounded-xl border p-2 font-mono text-xs font-bold transition-colors ${
-                    selectedTTL === ttl.id
-                      ? 'border-[var(--accent-emerald)] bg-[var(--accent-emerald)] text-white'
-                      : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)]'
+                  onClick={() => {
+                    playHapticSound('click');
+                    setSelectedProfile(u);
+                    setTargetHandle(u.handle);
+                    setSearchError(null);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
+                    isPicked
+                      ? 'border-[var(--accent-emerald)] bg-[var(--accent-emerald)]/12'
+                      : 'border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--accent-emerald)]/50'
                   }`}
                 >
-                  {ttl.label}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-emerald)] font-mono text-[11px] font-extrabold text-white">
+                      {u.handle.slice(0, 1).toUpperCase()}
+                    </div>
+                    <span className="truncate font-mono text-xs font-bold text-[var(--text)]">
+                      @{u.handle}
+                    </span>
+                  </div>
+                  {isPicked && (
+                    <UserCheck size={15} className="shrink-0 text-[var(--accent-emerald)]" />
+                  )}
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2">
+          {searchError && (
+            <p className="font-mono text-[11px] font-bold text-[var(--accent-crimson)]">
+              {searchError}
+            </p>
+          )}
+
+          <div className="grid grid-cols-4 gap-1.5">
+            {[
+              { id: 'snap', label: 'Snap' },
+              { id: '1h', label: '1h' },
+              { id: '24h', label: '24h' },
+              { id: '1w', label: '1w' },
+            ].map((ttl) => (
+              <button
+                key={ttl.id}
+                type="button"
+                onClick={() => setSelectedTTL(ttl.id as 'snap' | '1h' | '24h' | '1w')}
+                className={`min-h-[34px] rounded-lg border font-mono text-[11px] font-bold ${
+                  selectedTTL === ttl.id
+                    ? 'border-[var(--accent-emerald)] bg-[var(--accent-emerald)] text-white'
+                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)]'
+                }`}
+              >
+                {ttl.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => {
-                setIsNewChatOpen(false);
-                setQrTab('scan');
-                setIsQrOpen(true);
-              }}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--accent-sky)] px-3.5 py-2 font-mono text-xs font-bold text-[var(--accent-sky)]"
+              onClick={() => setIsNewChatOpen(false)}
+              className="min-h-[36px] rounded-xl px-3 font-mono text-xs text-[var(--muted)]"
             >
-              <QrCode size={14} /> Scan QR Instead
+              Cancel
             </button>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setIsNewChatOpen(false)}
-                className="min-h-[44px] rounded-xl px-4 py-2 font-mono text-xs font-semibold text-[var(--muted)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="min-h-[44px] rounded-full bg-[var(--accent-emerald)] px-5 py-2 font-mono text-xs font-extrabold text-white"
-              >
-                Open Chat
-              </button>
-            </div>
+            <button
+              type="submit"
+              disabled={!selectedProfile}
+              className="min-h-[36px] rounded-full bg-[var(--accent-emerald)] px-4 font-mono text-xs font-extrabold text-white disabled:opacity-40"
+            >
+              Open Chat
+            </button>
           </div>
         </form>
       </Modal>
 
-      {/* QR Connect Modal */}
       <QRConnectModal
         isOpen={isQrOpen}
         onClose={() => setIsQrOpen(false)}
         initialTab={qrTab}
-        onConnectHandle={(scannedHandle) => {
-          openOrCreateByHandle(scannedHandle);
-          showToast(`Connected via QR with @${scannedHandle}`);
+        onConnectHandle={(scannedHandle, resolvedProfile) => {
+          void openOrCreateByHandle(scannedHandle, '24h', resolvedProfile);
+          showToast(`Opened chat with @${scannedHandle}`);
         }}
       />
     </div>
