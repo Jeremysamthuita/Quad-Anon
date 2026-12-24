@@ -60,6 +60,10 @@ export const DeleteAccountPage: React.FC = () => {
             <li>All your Shadow DM messages and conversations</li>
             <li>All your Radar issues, upvotes, Library uploads, and local device lock</li>
           </ul>
+          <p className="mt-3 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
+            Anonymized weekly/monthly Radar board summaries are kept without your username or source
+            and disappear automatically after 30 days.
+          </p>
         </div>
 
         <button

@@ -18,6 +18,19 @@ export const LAUNCH_CAMPUS: University = {
 const DEVICE_ID_KEY = 'quadanon.device_id';
 const DEVICE_LOCKED_HANDLE_KEY = 'quadanon.device_locked_handle';
 const DEVICE_LOCKED_USER_ID_KEY = 'quadanon.device_locked_user_id';
+const ACCOUNT_CREDS_KEY = 'quadanon.account_creds';
+
+async function hashPassword(handle: string, password: string): Promise<string> {
+  const normalized = `${handle.trim().replace(/^@/, '').toLowerCase()}::${password}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(normalized);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return btoa(unescape(encodeURIComponent(normalized)));
+}
 
 function getOrCreateDeviceId(): string {
   const existing = safeStorage.getItem<string | null>(DEVICE_ID_KEY, null);
@@ -39,7 +52,8 @@ interface AuthContextType {
   deviceId: string;
   lockedHandle: string | null;
   isAuthenticated: boolean;
-  setProfile: (profile: Profile | null) => Promise<void>;
+  setProfile: (profile: Profile | null, password?: string) => Promise<void>;
+  signInWithCredentials: (handle: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
   activeModal: string | null;
@@ -201,6 +215,18 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             const mapped = toProfile(profileRow);
             setProfileState(mapped);
             safeStorage.setItem('quadanon.profile', mapped);
+          } else if (!profileError && !profileRow && localProfile && isMounted) {
+            // Profile was deleted from the database — wipe local copy & caches immediately
+            safeStorage.removeItem('quadanon.profile');
+            safeStorage.removeItem(DEVICE_LOCKED_HANDLE_KEY);
+            safeStorage.removeItem(DEVICE_LOCKED_USER_ID_KEY);
+            safeStorage.removeItem('quadanon.whispers_cache');
+            safeStorage.removeItem('quadanon.posts_cache');
+            safeStorage.removeItem('quadanon.hidden_posts');
+            safeStorage.removeItem('quadanon.hidden_whispers');
+            setLockedHandle(null);
+            setProfileState(null);
+            setAuthError('Your account was removed from the database.');
           }
         }
       } catch (error) {
@@ -224,6 +250,58 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       isMounted = false;
     };
   }, []);
+
+  // Automatically log out and clear local caches if the profile row is deleted in the DB
+  useEffect(() => {
+    if (!isSupabaseConfigured || !profile?.id) return;
+    const myUserId = profile.id;
+
+    const clearDeletedLocalState = () => {
+      safeStorage.removeItem('quadanon.profile');
+      safeStorage.removeItem(DEVICE_LOCKED_HANDLE_KEY);
+      safeStorage.removeItem(DEVICE_LOCKED_USER_ID_KEY);
+      safeStorage.removeItem('quadanon.whispers_cache');
+      safeStorage.removeItem('quadanon.posts_cache');
+      safeStorage.removeItem('quadanon.hidden_posts');
+      safeStorage.removeItem('quadanon.hidden_whispers');
+      setLockedHandle(null);
+      setProfileState(null);
+      setAuthUserId(null);
+      setAuthError('This profile was deleted from the database.');
+    };
+
+    const verifyProfileExists = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('id', myUserId)
+          .maybeSingle();
+        if (!error && !data) {
+          clearDeletedLocalState();
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+
+    const channel = supabase
+      .channel(`quadanon:profile-watch:${myUserId}`)
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'profiles', filter: `id=eq.${myUserId}` },
+        () => clearDeletedLocalState()
+      )
+      .subscribe();
+
+    const onFocus = () => void verifyProfileExists();
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      void supabase.removeChannel(channel);
+    };
+  }, [profile?.id]);
 
   // Enforce single active device/session per account via Supabase Realtime broadcast
   useEffect(() => {
@@ -274,7 +352,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
   }, [deviceId, profile?.id]);
 
-  const setProfile = async (nextProfile: Profile | null) => {
+  const setProfile = async (nextProfile: Profile | null, password?: string) => {
     if (nextProfile === null) {
       setProfileState(null);
       safeStorage.removeItem('quadanon.profile');
@@ -310,6 +388,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       id: finalUserId,
     };
 
+    const savePasswordCredential = async (handleValue: string) => {
+      if (!password) return;
+      const hash = await hashPassword(handleValue, password);
+      const creds = safeStorage.getItem<Record<string, string>>(ACCOUNT_CREDS_KEY, {});
+      creds[handleValue.trim().replace(/^@/, '').toLowerCase()] = hash;
+      safeStorage.setItem(ACCOUNT_CREDS_KEY, creds);
+    };
+
     // Persist profile to Supabase so profiles, whispers, posts, and DMs share a real auth.users FK
     if (isSupabaseConfigured) {
       let currentUserId = authUserId;
@@ -340,7 +426,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
 
       const { resolveUniversityId } = await import('../../lib/profiles');
-      const matchedCampus = DEFAULT_UNIVERSITIES.find((u) => u.id === profileToSave.universityId);
+      const matchedCampus =
+        universities.find((u) => u.id === profileToSave.universityId) ||
+        DEFAULT_UNIVERSITIES.find((u) => u.id === profileToSave.universityId);
       const realUniversityId = await resolveUniversityId(
         profileToSave.universityId,
         matchedCampus?.shortCode
@@ -374,6 +462,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
       if (data) {
         const synced = toProfile(data);
+        await savePasswordCredential(synced.handle);
         setAuthUserId(currentUserId);
         setProfileState(synced);
         safeStorage.setItem('quadanon.profile', synced);
@@ -386,12 +475,75 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     // Local fallback persistence (only when Supabase env vars are not configured)
+    await savePasswordCredential(profileToSave.handle);
     setAuthUserId(profileToSave.id);
     setProfileState(profileToSave);
     safeStorage.setItem('quadanon.profile', profileToSave);
     safeStorage.setItem(DEVICE_LOCKED_HANDLE_KEY, profileToSave.handle);
     safeStorage.setItem(DEVICE_LOCKED_USER_ID_KEY, profileToSave.id);
     setLockedHandle(profileToSave.handle);
+    setAuthError(null);
+  };
+
+  const signInWithCredentials = async (handleInput: string, passwordInput: string) => {
+    const cleanHandle = handleInput.trim().replace(/^@/, '');
+    const normalized = cleanHandle.toLowerCase();
+    if (!cleanHandle) {
+      throw new Error('Enter your @handle to sign in.');
+    }
+    if (!passwordInput || passwordInput.length < 6) {
+      throw new Error('Enter your password (at least 6 characters).');
+    }
+
+    const creds = safeStorage.getItem<Record<string, string>>(ACCOUNT_CREDS_KEY, {});
+    const savedHash = creds[normalized];
+    const enteredHash = await hashPassword(cleanHandle, passwordInput);
+
+    if (savedHash && savedHash !== enteredHash) {
+      throw new Error('Incorrect password for that username.');
+    }
+
+    if (isSupabaseConfigured) {
+      const { data: profileRow, error } = await supabase
+        .from('profiles')
+        .select('id, university_id, handle, avatar_style, role, created_at, banned_at')
+        .ilike('handle', cleanHandle)
+        .maybeSingle();
+
+      if (error) {
+        throw new Error(`Could not sign in right now: ${error.message}`);
+      }
+      if (!profileRow) {
+        // Profile does not exist or was deleted in DB
+        throw new Error(`Account @${cleanHandle} was not found. It may have been deleted.`);
+      }
+
+      if (!savedHash) {
+        throw new Error(
+          `No password is saved for @${cleanHandle} on this device. Please verify from the original device or create a new account.`
+        );
+      }
+
+      const mapped = toProfile(profileRow);
+      setAuthUserId(mapped.id);
+      setProfileState(mapped);
+      safeStorage.setItem('quadanon.profile', mapped);
+      safeStorage.setItem(DEVICE_LOCKED_HANDLE_KEY, mapped.handle);
+      safeStorage.setItem(DEVICE_LOCKED_USER_ID_KEY, mapped.id);
+      setLockedHandle(mapped.handle);
+      setAuthError(null);
+      return;
+    }
+
+    if (!savedHash) {
+      throw new Error(`Account @${cleanHandle} was not found on this device.`);
+    }
+    const localProfile = safeStorage.getItem<Profile | null>('quadanon.profile', null);
+    if (!localProfile || localProfile.handle.toLowerCase() !== normalized) {
+      throw new Error(`Account @${cleanHandle} was not found.`);
+    }
+    setAuthUserId(localProfile.id);
+    setProfileState(localProfile);
     setAuthError(null);
   };
 
@@ -411,6 +563,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const deleteAccount = async () => {
     const targetUserId = profile?.id || authUserId;
     if (isSupabaseConfigured && targetUserId) {
+      // Snapshot anonymized weekly/monthly Radar summaries before deleting all user records
+      const { archiveUserRadarSignals } = await import('../../lib/radarArchive');
+      await archiveUserRadarSignals(targetUserId, campus.shortCode);
+
       // 1. Try atomic SECURITY DEFINER RPC (deletes profile, all data, and auth.users row)
       let rpcDeleted = false;
       try {
@@ -459,6 +615,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     // Clear all local user state, caches, and device lock so this device is completely reset
+    const deletedHandle = profile?.handle?.trim().replace(/^@/, '').toLowerCase();
+    if (deletedHandle) {
+      const creds = safeStorage.getItem<Record<string, string>>(ACCOUNT_CREDS_KEY, {});
+      delete creds[deletedHandle];
+      safeStorage.setItem(ACCOUNT_CREDS_KEY, creds);
+    }
     safeStorage.removeItem('quadanon.profile');
     safeStorage.removeItem(DEVICE_LOCKED_HANDLE_KEY);
     safeStorage.removeItem(DEVICE_LOCKED_USER_ID_KEY);
@@ -484,6 +646,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         lockedHandle,
         isAuthenticated: !!profile,
         setProfile,
+        signInWithCredentials,
         signOut,
         deleteAccount,
         activeModal,

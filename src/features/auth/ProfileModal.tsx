@@ -368,13 +368,22 @@ export const ProfileModal: React.FC = () => {
       <Modal
         isOpen={confirmDelete}
         onClose={() => setConfirmDelete(false)}
-        title="End this session?"
-        description="Your profile and content will remain on the server."
+        title="Sign out or delete account?"
+        description="Choose whether to end this session or permanently erase your account."
       >
-        <p className="text-sm text-text-secondary">
-          QuadAnon cannot permanently delete the account or its content from this screen yet.
-        </p>
-        <div className="flex justify-end gap-2">
+        <div className="space-y-3 text-sm text-text-secondary">
+          <p>
+            <span className="font-semibold text-text-primary">Sign out</span> ends this session and
+            keeps your account and content on the server so you can sign back in with your username
+            and password.
+          </p>
+          <p>
+            <span className="font-semibold text-danger">Delete account</span> permanently removes
+            your profile and all content from both the app and server, keeping only anonymized
+            weekly/monthly Radar summaries until they expire after 30 days.
+          </p>
+        </div>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button
             type="button"
             onClick={() => setConfirmDelete(false)}
@@ -385,9 +394,20 @@ export const ProfileModal: React.FC = () => {
           <button
             type="button"
             onClick={handleConfirmSignOut}
-            className="min-h-[44px] rounded-full bg-danger px-5 py-2 text-xs font-mono font-bold text-white"
+            className="min-h-[44px] rounded-full border border-border-glass bg-surface-2 px-5 py-2 text-xs font-mono font-bold text-text-primary"
           >
             Sign out
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmDelete(false);
+              closeModal();
+              window.location.assign('/delete-account');
+            }}
+            className="min-h-[44px] rounded-full bg-danger px-5 py-2 text-xs font-mono font-bold text-white"
+          >
+            Delete account
           </button>
         </div>
       </Modal>

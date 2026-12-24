@@ -9,6 +9,7 @@ import { ThemeSwitcher } from './ThemeSwitcher';
 import { IconTooltip } from './IconTooltip';
 import { StreakBadge } from './StreakBadge';
 import { OfflineStatusPill } from './OfflineStatusPill';
+import { InstallAppBanner } from './InstallAppBanner';
 import { useAuth } from '../features/auth/AuthContext';
 import { useSoundSettings, playHapticSound, installAudioUnlock } from '../utils/sound';
 import { useProximity } from '../features/proximity/ProximityContext';
@@ -378,6 +379,7 @@ export const AppLayout: React.FC = () => {
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-7xl px-3 pb-28 pt-5 sm:px-6 sm:pt-6">
+        <InstallAppBanner />
         <Outlet />
       </main>
 

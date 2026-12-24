@@ -11,7 +11,13 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'],
+        includeAssets: [
+          'logo-light.png',
+          'logo-dark.png',
+          'icon-192.png',
+          'icon-512.png',
+          'apple-touch-icon.png',
+        ],
         manifest: {
           name: 'QuadAnon',
           short_name: 'QuadAnon',

@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { CampusIssue, IssueCategory } from '../../types';
 import { useAuth } from '../auth/AuthContext';
 import { DEFAULT_UNIVERSITIES, fetchUniversities } from '../../data/universities';
+import { loadArchivedRadarSignals } from '../../lib/radarArchive';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { triggerExpiredCleanup } from '../../lib/profiles';
 import { EmptyState } from '../../components/EmptyState';
@@ -403,6 +404,14 @@ export const RadarDashboard: React.FC = () => {
           m.created_at,
           m.expires_at
         );
+      });
+
+      // Merge unexpired anonymized weekly/monthly summaries from deleted accounts
+      const existingIds = new Set(detected.map((d) => d.id));
+      loadArchivedRadarSignals().forEach((arch) => {
+        if (!existingIds.has(arch.id)) {
+          detected.push(arch);
+        }
       });
 
       detected.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());

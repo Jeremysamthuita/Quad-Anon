@@ -233,6 +233,9 @@ export const ShadowDMsPage: React.FC = () => {
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState<ProfilePreview | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [showComposer, setShowComposer] = useState(true);
+  const msgScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastScrollTopRef = useRef(0);
   const [selectedTTL, setSelectedTTL] = useState<'snap' | '1h' | '24h' | '1w'>('24h');
   const [messageText, setMessageText] = useState('');
   const [messages, setMessages] = useState<Record<string, RichMessage[]>>({});
@@ -855,7 +858,7 @@ export const ShadowDMsPage: React.FC = () => {
   });
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-8.25rem)] min-h-[540px] max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-lg">
+    <div className="mx-auto flex h-[calc(100dvh-10.25rem)] min-h-[360px] max-w-4xl flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-lg sm:h-[calc(100dvh-11rem)]">
       <AnimatePresence>
         {toast && (
           <motion.div
@@ -1080,7 +1083,27 @@ export const ShadowDMsPage: React.FC = () => {
                 </IconTooltip>
               </div>
 
-              <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              <div
+                ref={msgScrollRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  const top = el.scrollTop;
+                  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                  const delta = top - lastScrollTopRef.current;
+                  lastScrollTopRef.current = top;
+
+                  if (distanceFromBottom <= 72) {
+                    setShowComposer(true);
+                  } else if (delta < -6 && distanceFromBottom > 72) {
+                    // Scrolling UP through older messages -> hide composer
+                    setShowComposer(false);
+                  } else if (delta > 4) {
+                    // Scrolling DOWN toward latest messages -> show composer immediately
+                    setShowComposer(true);
+                  }
+                }}
+                className="flex-1 space-y-3 overflow-y-auto p-4"
+              >
                 {activeMessages.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center space-y-2 p-6 text-center font-mono text-xs text-[var(--muted)]">
                     <Gift size={24} className="text-[var(--accent-crimson)]" />
@@ -1418,11 +1441,14 @@ export const ShadowDMsPage: React.FC = () => {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  setShowComposer(true);
                   dispatchMessage(false);
                 }}
-                className={`flex items-center gap-1.5 border-t border-[var(--border)] bg-[var(--surface)] p-2.5 sm:p-3 ${
-                  isThrowingMsg ? 'animate-throw-out' : ''
-                }`}
+                className={`flex shrink-0 items-center gap-1.5 border-t border-[var(--border)] bg-[var(--surface)] transition-all duration-200 ${
+                  showComposer
+                    ? 'max-h-24 translate-y-0 p-2.5 opacity-100 sm:p-3'
+                    : 'pointer-events-none max-h-0 translate-y-4 overflow-hidden border-t-0 p-0 opacity-0'
+                } ${isThrowingMsg ? 'animate-throw-out' : ''}`}
               >
                 <IconTooltip
                   label={sendAsViewOnce ? 'View-Once ON' : 'Normal DM'}

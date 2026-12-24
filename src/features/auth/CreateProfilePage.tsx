@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { AVATAR_STICKER_LIBRARY } from '../../data/avatarLibrary';
 import { AvatarMask } from '../../components/AvatarMask';
+import { InstallAppBanner } from '../../components/InstallAppBanner';
 import { fetchUniversities, DEFAULT_UNIVERSITIES } from '../../data/universities';
 import {
   ONLINE_AVATAR_COLLECTIONS,
@@ -15,11 +16,16 @@ import {
   Check,
   ChevronLeft,
   Dices,
+  Eye,
+  EyeOff,
   Globe,
   Image as ImageIcon,
+  Lock,
+  LogIn,
   Search,
   Sparkles,
   Upload,
+  UserPlus,
 } from 'lucide-react';
 
 const reservedWords = ['admin', 'moderator', 'support', 'staff'];
@@ -43,8 +49,16 @@ const generateHandle = () => {
 
 export const CreateProfilePage: React.FC = () => {
   const navigate = useNavigate();
-  const { setProfile, authUserId, authError } = useAuth();
+  const { setProfile, signInWithCredentials, authUserId, authError } = useAuth();
+  const [authMode, setAuthMode] = useState<'create' | 'signin'>('create');
   const [step, setStep] = useState<1 | 2>(1);
+
+  // Sign In state
+  const [loginHandle, setLoginHandle] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   // Institution state (NO pre-selected institution)
   const [institutions, setInstitutions] = useState<University[]>(DEFAULT_UNIVERSITIES);
@@ -52,9 +66,12 @@ export const CreateProfilePage: React.FC = () => {
   const [institution, setInstitution] = useState<University | null>(null);
   const [search, setSearch] = useState('');
 
-  // Handle & Avatar state
+  // Handle, Password & Avatar state
   const [handle, setHandle] = useState('');
   const [handleMessage, setHandleMessage] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [avatarId, setAvatarId] = useState('phantom_ghostling');
 
   // Avatar modes: 'presets' | 'online_hub' | 'upload'
@@ -178,6 +195,20 @@ export const CreateProfilePage: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setIsLoggingIn(true);
+    try {
+      await signInWithCredentials(loginHandle, loginPassword);
+      navigate('/whispers', { replace: true });
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Could not sign in.');
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
   const submitProfile = async () => {
     if (!institution) {
       setSubmitError('Please choose an institution first.');
@@ -198,6 +229,15 @@ export const CreateProfilePage: React.FC = () => {
       return;
     }
 
+    if (password.length < 6) {
+      setSubmitError('Please set a password of at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setSubmitError('Passwords do not match.');
+      return;
+    }
+
     setSubmitError(null);
     setIsSubmitting(true);
     try {
@@ -215,15 +255,18 @@ export const CreateProfilePage: React.FC = () => {
         return;
       }
 
-      await setProfile({
-        id: authUserId ?? '',
-        universityId: institution.id,
-        handle: normalizedHandle,
-        avatarStyle: avatarId,
-        role: 'student',
-        createdAt: new Date().toISOString(),
-        bannedAt: null,
-      });
+      await setProfile(
+        {
+          id: authUserId ?? '',
+          universityId: institution.id,
+          handle: normalizedHandle,
+          avatarStyle: avatarId,
+          role: 'student',
+          createdAt: new Date().toISOString(),
+          bannedAt: null,
+        },
+        password
+      );
       navigate('/whispers', { replace: true });
     } catch (error) {
       const msg =
@@ -240,7 +283,112 @@ export const CreateProfilePage: React.FC = () => {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <div className="mx-auto flex min-h-screen max-w-md flex-col px-4 pb-10 pt-8">
-        {step === 1 ? (
+        <InstallAppBanner />
+        {/* Account Mode Switch: Create Account vs Sign In */}
+        <div className="mb-6 flex rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 text-xs shadow-sm">
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMode('create');
+              setLoginError(null);
+            }}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 font-mono font-bold transition ${
+              authMode === 'create'
+                ? 'bg-[var(--accent-blue)] text-white shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--text)]'
+            }`}
+          >
+            <UserPlus size={14} /> Create Account
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMode('signin');
+              setSubmitError(null);
+            }}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 font-mono font-bold transition ${
+              authMode === 'signin'
+                ? 'bg-[var(--accent-emerald)] text-white shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--text)]'
+            }`}
+          >
+            <LogIn size={14} /> Sign In
+          </button>
+        </div>
+
+        {authMode === 'signin' ? (
+          <form onSubmit={(e) => void handleSignIn(e)} className="space-y-4">
+            <div className="mb-2">
+              <h1 className="text-3xl font-extrabold text-[var(--text)]">Welcome back</h1>
+              <p className="mt-1.5 text-sm text-[var(--muted)]">
+                Sign in with your username and password to restore your account.
+              </p>
+            </div>
+
+            {(authError || loginError) && (
+              <div
+                role="alert"
+                className="rounded-2xl border border-[var(--accent-crimson)]/40 bg-[var(--accent-crimson)]/10 p-3 text-xs text-[var(--accent-crimson)]"
+              >
+                {loginError || authError}
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm">
+              <label htmlFor="login-handle" className="text-xs font-semibold text-[var(--text)]">
+                Username
+              </label>
+              <div className="mt-2 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
+                <span className="font-mono font-bold text-[var(--muted)]">@</span>
+                <input
+                  id="login-handle"
+                  value={loginHandle}
+                  onChange={(e) => setLoginHandle(e.target.value)}
+                  className="w-full bg-transparent font-mono text-sm text-[var(--text)] outline-none"
+                  placeholder="your_handle"
+                  autoComplete="username"
+                  required
+                />
+              </div>
+
+              <label
+                htmlFor="login-password"
+                className="mt-4 block text-xs font-semibold text-[var(--text)]"
+              >
+                Password
+              </label>
+              <div className="mt-2 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
+                <Lock size={15} className="shrink-0 text-[var(--muted)]" />
+                <input
+                  id="login-password"
+                  type={showLoginPassword ? 'text' : 'password'}
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  className="w-full bg-transparent text-sm text-[var(--text)] outline-none"
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPassword((prev) => !prev)}
+                  className="text-[var(--muted)] hover:text-[var(--text)]"
+                  aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showLoginPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoggingIn}
+              className="w-full rounded-2xl bg-[var(--accent-emerald)] py-3 font-mono text-sm font-extrabold text-white shadow-sm transition active:scale-[0.99] disabled:opacity-60"
+            >
+              {isLoggingIn ? 'Signing in...' : 'Sign In'}
+            </button>
+          </form>
+        ) : step === 1 ? (
           <>
             <div className="mb-6">
               <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[var(--muted)]">
@@ -439,6 +587,54 @@ export const CreateProfilePage: React.FC = () => {
               </div>
               <p className="mt-2 text-xs text-[var(--muted)]">
                 {handleMessage || 'Your handle is unique within your institution.'}
+              </p>
+            </div>
+
+            {/* Password Card */}
+            <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm">
+              <div className="mb-2 flex items-center justify-between">
+                <label
+                  htmlFor="account-password"
+                  className="text-xs font-bold uppercase tracking-wider text-[var(--text)]"
+                >
+                  Account Password
+                </label>
+                <span className="font-mono text-[10px] text-[var(--muted)]">Min 6 chars</span>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
+                <Lock size={15} className="shrink-0 text-[var(--muted)]" />
+                <input
+                  id="account-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full bg-transparent text-sm text-[var(--text)] outline-none"
+                  placeholder="Create a password"
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="text-[var(--muted)] hover:text-[var(--text)]"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+              <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
+                <Lock size={15} className="shrink-0 text-[var(--muted)]" />
+                <input
+                  id="confirm-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full bg-transparent text-sm text-[var(--text)] outline-none"
+                  placeholder="Confirm password"
+                  autoComplete="new-password"
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-[var(--muted)]">
+                Used to verify ownership when you sign back in to @{handle.trim().replace(/^@/, '') || 'your_handle'}.
               </p>
             </div>
 
