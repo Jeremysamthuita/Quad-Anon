@@ -330,8 +330,10 @@ export const QuadFeed: React.FC = () => {
 
     const channel = supabase
       .channel('quadanon:posts:global')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () =>
-        void loadPosts()
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'posts' },
+        () => void loadPosts()
       )
       .on(
         'postgres_changes',

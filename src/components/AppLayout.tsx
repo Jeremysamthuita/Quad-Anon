@@ -89,7 +89,10 @@ const SEEN_KEY = (name: string) => `quadanon.seen_${name}_at`;
 
 function getSeenTimestamp(name: string): string {
   try {
-    return localStorage.getItem(SEEN_KEY(name)) || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    return (
+      localStorage.getItem(SEEN_KEY(name)) ||
+      new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+    );
   } catch {
     return new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   }

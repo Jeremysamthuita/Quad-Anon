@@ -311,8 +311,10 @@ export const WhispersFeed: React.FC = () => {
     // Live cross-user Realtime sync for Whispers & Stories across all campuses
     const channel = supabase
       .channel('quadanon:whispers:global')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'whispers' }, () =>
-        void loadWhispers()
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'whispers' },
+        () => void loadWhispers()
       )
       .on(
         'postgres_changes',
@@ -1122,7 +1124,8 @@ export const WhispersFeed: React.FC = () => {
                             ))}
                           </div>
                           <div className="font-mono text-[10px] font-bold text-[var(--muted)]">
-                            Voice Whisper · 0:{String(whisper.voiceDurationSec || 5).padStart(2, '0')}
+                            Voice Whisper · 0:
+                            {String(whisper.voiceDurationSec || 5).padStart(2, '0')}
                           </div>
                         </div>
                       </div>
@@ -1559,11 +1562,7 @@ export const WhispersFeed: React.FC = () => {
                             : 'bg-[var(--accent-coral)]'
                         }`}
                       >
-                        {isRecording ? (
-                          <Square size={15} fill="currentColor" />
-                        ) : (
-                          <Mic size={17} />
-                        )}
+                        {isRecording ? <Square size={15} fill="currentColor" /> : <Mic size={17} />}
                       </button>
                     </div>
                   </div>
