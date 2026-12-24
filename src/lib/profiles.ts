@@ -116,6 +116,33 @@ export async function searchProfilesByHandle(
   }
 }
 
+export async function listRecentProfiles(excludeUserId?: string): Promise<ProfilePreview[]> {
+  if (!isSupabaseConfigured) return [];
+  try {
+    let query = supabase
+      .from('profiles')
+      .select('id, university_id, handle, avatar_style')
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    if (excludeUserId) {
+      query = query.neq('id', excludeUserId);
+    }
+
+    const { data, error } = await query;
+    if (error || !data) return [];
+
+    return data.map((row) => ({
+      id: row.id,
+      universityId: row.university_id,
+      handle: row.handle,
+      avatarStyle: row.avatar_style,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchProfilesMap(ids: string[]): Promise<Record<string, ProfilePreview>> {
   const unique = Array.from(new Set(ids.filter(Boolean)));
   if (unique.length === 0 || !isSupabaseConfigured) return {};

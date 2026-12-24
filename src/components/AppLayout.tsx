@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, Link, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Volume2, VolumeX, Radio } from 'lucide-react';
@@ -13,6 +13,7 @@ import { useAuth } from '../features/auth/AuthContext';
 import { useSoundSettings, playHapticSound } from '../utils/sound';
 import { useProximity } from '../features/proximity/ProximityContext';
 import { ProximityModal, ProximitySparkToast } from '../features/proximity/ProximityModal';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 interface NavItem {
   to: string;
@@ -84,6 +85,24 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+const SEEN_KEY = (name: string) => `quadanon.seen_${name}_at`;
+
+function getSeenTimestamp(name: string): string {
+  try {
+    return localStorage.getItem(SEEN_KEY(name)) || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  } catch {
+    return new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  }
+}
+
+function markSeenNow(name: string): void {
+  try {
+    localStorage.setItem(SEEN_KEY(name), new Date().toISOString());
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const AppLayout: React.FC = () => {
   const { profile, campus, openModal } = useAuth();
   const { soundEnabled, toggleSound } = useSoundSettings();
@@ -91,6 +110,123 @@ export const AppLayout: React.FC = () => {
   const location = useLocation();
   const hideShell =
     !profile || location.pathname === '/create-profile' || location.pathname === '/delete-account';
+
+  const [navBadges, setNavBadges] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (hideShell || !profile) return;
+    if (location.pathname.startsWith('/whispers')) {
+      markSeenNow('whispers');
+      setNavBadges((prev) => ({ ...prev, '/whispers': 0 }));
+    } else if (location.pathname.startsWith('/quad')) {
+      markSeenNow('quad');
+      setNavBadges((prev) => ({ ...prev, '/quad': 0 }));
+    } else if (location.pathname.startsWith('/radar')) {
+      markSeenNow('radar');
+      setNavBadges((prev) => ({ ...prev, '/radar': 0 }));
+    } else if (location.pathname.startsWith('/library')) {
+      markSeenNow('library');
+      setNavBadges((prev) => ({ ...prev, '/library': 0 }));
+    }
+  }, [hideShell, location.pathname, profile]);
+
+  useEffect(() => {
+    if (hideShell || !isSupabaseConfigured || !profile) return;
+
+    const refreshBadges = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const nowIso = new Date().toISOString();
+        const { data: myMemberships } = await supabase
+          .from('conversation_members')
+          .select('conversation_id')
+          .eq('user_id', profile.id);
+        const convIds = (myMemberships || []).map((m) => m.conversation_id);
+
+        let unreadDms = 0;
+        if (convIds.length > 0) {
+          const { count } = await supabase
+            .from('messages')
+            .select('id', { count: 'exact', head: true })
+            .in('conversation_id', convIds)
+            .neq('sender_id', profile.id)
+            .is('read_at', null)
+            .gt('expires_at', nowIso);
+          unreadDms = count || 0;
+        }
+
+        const onWhispers = location.pathname.startsWith('/whispers');
+        const onQuad = location.pathname.startsWith('/quad');
+        const onRadar = location.pathname.startsWith('/radar');
+        const onLibrary = location.pathname.startsWith('/library');
+
+        const [wRes, qRes, rRes, lRes] = await Promise.all([
+          onWhispers
+            ? Promise.resolve({ count: 0 })
+            : supabase
+                .from('whispers')
+                .select('id', { count: 'exact', head: true })
+                .gt('expires_at', nowIso)
+                .gt('created_at', getSeenTimestamp('whispers')),
+          onQuad
+            ? Promise.resolve({ count: 0 })
+            : supabase
+                .from('posts')
+                .select('id', { count: 'exact', head: true })
+                .gt('expires_at', nowIso)
+                .gt('created_at', getSeenTimestamp('quad')),
+          onRadar
+            ? Promise.resolve({ count: 0 })
+            : supabase
+                .from('issues')
+                .select('id', { count: 'exact', head: true })
+                .gt('created_at', getSeenTimestamp('radar')),
+          onLibrary
+            ? Promise.resolve({ count: 0 })
+            : supabase
+                .from('resources')
+                .select('id', { count: 'exact', head: true })
+                .gt('created_at', getSeenTimestamp('library')),
+        ]);
+
+        setNavBadges({
+          '/dms': unreadDms,
+          '/whispers': onWhispers ? 0 : wRes.count || 0,
+          '/quad': onQuad ? 0 : qRes.count || 0,
+          '/radar': onRadar ? 0 : rRes.count || 0,
+          '/library': onLibrary ? 0 : lRes.count || 0,
+        });
+      } catch {
+        // ignore transient badge polling failures
+      }
+    };
+
+    void refreshBadges();
+    const timer = window.setInterval(() => void refreshBadges(), 2000);
+    const channel = supabase
+      .channel('applayout-live-badges')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
+        void refreshBadges();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'whispers' }, () => {
+        void refreshBadges();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, () => {
+        void refreshBadges();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'issues' }, () => {
+        void refreshBadges();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'resources' }, () => {
+        void refreshBadges();
+      })
+      .subscribe();
+
+    return () => {
+      window.clearInterval(timer);
+      void supabase.removeChannel(channel);
+    };
+  }, [hideShell, location.pathname, profile]);
 
   if (hideShell) {
     return <Outlet />;
@@ -275,7 +411,19 @@ export const AppLayout: React.FC = () => {
                             : 'text-[var(--muted)] group-hover:text-[var(--text)]'
                         }`}
                       >
-                        <Icon size={21} strokeWidth={isActive ? 2.5 : 1.9} />
+                        <span className="relative inline-flex">
+                          <Icon size={21} strokeWidth={isActive ? 2.5 : 1.9} />
+                          {(navBadges[item.to] || 0) > 0 && (
+                            <span
+                              aria-label={`${navBadges[item.to]} new notifications`}
+                              className={`absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-extrabold text-white shadow-sm ${
+                                item.to === '/dms' ? 'bg-[var(--accent-crimson)]' : item.bulbColor
+                              }`}
+                            >
+                              {navBadges[item.to] > 99 ? '99+' : navBadges[item.to]}
+                            </span>
+                          )}
+                        </span>
                         <span
                           className={`font-mono text-[10px] leading-none ${
                             isActive ? 'font-extrabold' : 'font-semibold'

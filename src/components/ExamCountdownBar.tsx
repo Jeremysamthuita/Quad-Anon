@@ -1,6 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarClock, Plus, Trash2 } from 'lucide-react';
 import { safeStorage } from '../lib/storage';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { ensureProfileSynced } from '../lib/profiles';
+import { useAuth } from '../features/auth/AuthContext';
 import { playHapticSound } from '../utils/sound';
 
 export interface ExamCountdownItem {
@@ -8,9 +11,11 @@ export interface ExamCountdownItem {
   courseCode: string;
   title: string;
   examDate: string; // YYYY-MM-DD
+  authorId?: string;
 }
 
 const STORAGE_KEY = 'quadanon.examCountdowns';
+const PREFIX = '[EXAM_COUNTDOWN]';
 
 interface ExamCountdownBarProps {
   onSelectCourse?: (code: string) => void;
@@ -23,38 +28,156 @@ function daysUntil(dateStr: string): number {
 }
 
 export const ExamCountdownBar: React.FC<ExamCountdownBarProps> = ({ onSelectCourse }) => {
-  const [exams, setExams] = useState<ExamCountdownItem[]>(() =>
-    safeStorage.getItem<ExamCountdownItem[]>(STORAGE_KEY, [])
-  );
+  const { profile, campus } = useAuth();
+  const [exams, setExams] = useState<ExamCountdownItem[]>(() => {
+    const cached = safeStorage.getItem<ExamCountdownItem[]>(STORAGE_KEY, []);
+    return Array.isArray(cached) ? cached.filter((e) => daysUntil(e.examDate) >= 0) : [];
+  });
   const [isAdding, setIsAdding] = useState(false);
   const [courseCode, setCourseCode] = useState('');
   const [title, setTitle] = useState('');
   const [examDate, setExamDate] = useState('');
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   useEffect(() => {
-    safeStorage.setItem(STORAGE_KEY, exams);
+    safeStorage.setItem(
+      STORAGE_KEY,
+      exams.filter((e) => daysUntil(e.examDate) >= 0)
+    );
   }, [exams]);
 
-  const handleAdd = (e: React.FormEvent) => {
+  const loadExamsFromDb = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    try {
+      const nowIso = new Date().toISOString();
+      const { data, error } = await supabase
+        .from('posts')
+        .select('id, author_id, content_text, expires_at')
+        .like('content_text', `${PREFIX}%`)
+        .gt('expires_at', nowIso)
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (error || !data) return;
+
+      const parsed: ExamCountdownItem[] = [];
+      data.forEach((row) => {
+        try {
+          const jsonStr = row.content_text.slice(PREFIX.length);
+          const item = JSON.parse(jsonStr) as Partial<ExamCountdownItem>;
+          if (item.courseCode && item.examDate && daysUntil(item.examDate) >= 0) {
+            parsed.push({
+              id: row.id,
+              courseCode: item.courseCode,
+              title: item.title || 'Exam',
+              examDate: item.examDate,
+              authorId: row.author_id,
+            });
+          }
+        } catch {
+          // skip malformed row
+        }
+      });
+
+      parsed.sort((a, b) => a.examDate.localeCompare(b.examDate));
+      setExams(parsed);
+    } catch {
+      // keep cached exams visible
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadExamsFromDb();
+    if (!isSupabaseConfigured) return;
+
+    const channel = supabase
+      .channel('quadanon:exam-countdowns:global')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => {
+        void loadExamsFromDb();
+      })
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [loadExamsFromDb]);
+
+  const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!courseCode.trim() || !examDate) return;
     playHapticSound('pop');
-    const next: ExamCountdownItem = {
+    setSyncError(null);
+
+    const payloadItem: ExamCountdownItem = {
       id: `exam_${Date.now()}`,
       courseCode: courseCode.trim().toUpperCase(),
       title: title.trim() || 'Exam',
       examDate,
+      authorId: profile?.id,
     };
-    setExams((prev) => [...prev, next].sort((a, b) => a.examDate.localeCompare(b.examDate)));
+
+    if (isSupabaseConfigured && profile) {
+      try {
+        const synced = await ensureProfileSynced({
+          id: profile.id,
+          universityId: campus.id,
+          handle: profile.handle,
+          avatarStyle: profile.avatarStyle,
+          shortCode: campus.shortCode,
+        });
+        if (!synced.error) {
+          const expiresAt = new Date(
+            new Date(`${examDate}T23:59:59`).getTime() + 24 * 60 * 60 * 1000
+          ).toISOString();
+          const { data: inserted, error } = await supabase
+            .from('posts')
+            .insert({
+              university_id: synced.universityId,
+              author_id: synced.userId,
+              content_text: `${PREFIX}${JSON.stringify({
+                courseCode: payloadItem.courseCode,
+                title: payloadItem.title,
+                examDate: payloadItem.examDate,
+              })}`,
+              media_type: 'text',
+              expires_at: expiresAt,
+            })
+            .select('id')
+            .maybeSingle();
+          if (error) {
+            setSyncError(`Saved locally (DB sync failed: ${error.message})`);
+          } else if (inserted?.id) {
+            payloadItem.id = inserted.id;
+          }
+        } else {
+          setSyncError(`Saved locally (${synced.error})`);
+        }
+      } catch (err) {
+        setSyncError(`Saved locally (${err instanceof Error ? err.message : 'sync error'})`);
+      }
+    }
+
+    setExams((prev) =>
+      [...prev.filter((item) => item.id !== payloadItem.id), payloadItem].sort((a, b) =>
+        a.examDate.localeCompare(b.examDate)
+      )
+    );
     setCourseCode('');
     setTitle('');
     setExamDate('');
     setIsAdding(false);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     playHapticSound('click');
     setExams((prev) => prev.filter((item) => item.id !== id));
+    if (isSupabaseConfigured && !id.startsWith('exam_')) {
+      try {
+        await supabase.from('posts').delete().eq('id', id);
+      } catch {
+        // ignore if not author
+      }
+    }
   };
 
   const upcoming = exams.filter((e) => daysUntil(e.examDate) >= 0);
@@ -71,7 +194,7 @@ export const ExamCountdownBar: React.FC<ExamCountdownBarProps> = ({ onSelectCour
               Exam Countdowns
             </h2>
             <p className="text-[11px] text-[var(--muted)]">
-              Track your upcoming papers &amp; tap a course code to filter study docs
+              Shared live across QuadAnon · tap a course code to filter docs
             </p>
           </div>
         </div>
@@ -84,9 +207,15 @@ export const ExamCountdownBar: React.FC<ExamCountdownBarProps> = ({ onSelectCour
         </button>
       </div>
 
+      {syncError && (
+        <p className="mt-2 font-mono text-[10px] font-bold text-[var(--accent-crimson)]">
+          {syncError}
+        </p>
+      )}
+
       {isAdding && (
         <form
-          onSubmit={handleAdd}
+          onSubmit={(e) => void handleAdd(e)}
           className="mt-3 grid grid-cols-1 gap-2 border-t border-[var(--border)] pt-3 sm:grid-cols-4"
         >
           <input
@@ -152,7 +281,7 @@ export const ExamCountdownBar: React.FC<ExamCountdownBarProps> = ({ onSelectCour
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDelete(ex.id)}
+                  onClick={() => void handleDelete(ex.id)}
                   aria-label={`Remove ${ex.courseCode} countdown`}
                   className="rounded-lg p-1 text-[var(--muted)] hover:text-[var(--accent-crimson)]"
                 >

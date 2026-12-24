@@ -287,7 +287,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
                   ? 'Looking up QuadAnon profile...'
                   : scannedProfile
                     ? 'Verified QuadAnon user found! Messages go directly to their inbox.'
-                    : 'QR decoded. Ready to open a Shadow DM with this handle.'}
+                    : 'Handle decoded, but this account was not found in the Supabase database yet.'}
               </p>
             </div>
 
@@ -304,10 +304,11 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
               </button>
               <button
                 type="button"
-                disabled={lookingUp}
+                disabled={lookingUp || !scannedProfile}
                 onClick={() => {
+                  if (!scannedProfile) return;
                   playHapticSound('dm');
-                  onConnectHandle(scannedProfile?.handle || scannedHandle, scannedProfile);
+                  onConnectHandle(scannedProfile.handle, scannedProfile);
                   onClose();
                 }}
                 className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent-emerald)] px-4 font-mono text-xs font-extrabold text-white shadow-md disabled:opacity-50"

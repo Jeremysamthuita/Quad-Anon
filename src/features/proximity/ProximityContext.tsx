@@ -119,15 +119,16 @@ export const ProximityProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   }, []);
 
-  // Ephemeral Realtime Channel — detects nearby QuadAnon users IMMEDIATELY and chimes with sound
+  // Ephemeral Realtime Channel — detects nearby QuadAnon users globally across all campuses IMMEDIATELY
   useEffect(() => {
     if (!enabled || !profile) return;
 
-    const channelName = `quadanon:proximity:${campus.id}`;
+    const channelName = 'quadanon:proximity:global';
     const myPayload = {
       id: profile.id,
       handle: profile.handle,
       avatarStyle: profile.avatarStyle,
+      campusCode: campus.shortCode,
       message: customMessage || DEFAULT_MESSAGE,
       isClose: true,
       joinedAt: Date.now(),
@@ -167,17 +168,23 @@ export const ProximityProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
 
     const pingInterval = window.setInterval(() => {
+      const livePayload = { ...myPayload, message: customMessage || DEFAULT_MESSAGE };
       if (bcRef.current) {
         bcRef.current.postMessage({
           type: 'ping',
           id: profile.id,
-          peer: { ...myPayload, message: customMessage || DEFAULT_MESSAGE },
+          peer: livePayload,
         });
       }
-      setPeers((prev) =>
-        prev.filter((p) => Date.now() - p.lastSeen < 10000 || p.id.startsWith('demo_'))
-      );
-    }, 2000);
+      if (channelRef.current) {
+        void channelRef.current.send({
+          type: 'broadcast',
+          event: 'announce',
+          payload: livePayload,
+        });
+      }
+      setPeers((prev) => prev.filter((p) => Date.now() - p.lastSeen < 12000));
+    }, 2500);
 
     // 2. Supabase Realtime Presence & Broadcast for instant cross-device detection
     let sbChannel: ReturnType<typeof supabase.channel> | null = null;
@@ -211,12 +218,32 @@ export const ProximityProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                   lastSeen: Date.now(),
                 };
                 list.push(peerObj);
-                // Immediately notify with sound on first detection
                 fireSpark(peerObj);
               }
             });
           });
-          setPeers(list);
+          setPeers((prev) => {
+            const byId = new Map<string, NearbyPeer>();
+            prev.forEach((p) => {
+              if (Date.now() - p.lastSeen < 12000) byId.set(p.id, p);
+            });
+            list.forEach((p) => byId.set(p.id, p));
+            return Array.from(byId.values());
+          });
+        })
+        .on('broadcast', { event: 'announce' }, (payload) => {
+          const entry = payload.payload as NearbyPeer | undefined;
+          if (entry?.id && entry.id !== profile.id) {
+            registerAndAlertPeer({
+              id: entry.id,
+              handle: entry.handle,
+              avatarStyle: entry.avatarStyle,
+              message: entry.message || DEFAULT_MESSAGE,
+              isClose: true,
+              joinedAt: entry.joinedAt || Date.now(),
+              lastSeen: Date.now(),
+            });
+          }
         })
         .on('broadcast', { event: 'spark' }, (payload) => {
           const data = payload.payload as { targetId?: string; from?: NearbyPeer };
@@ -227,6 +254,11 @@ export const ProximityProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         .subscribe(async (status) => {
           if (status === 'SUBSCRIBED') {
             await sbChannel?.track(myPayload);
+            await sbChannel?.send({
+              type: 'broadcast',
+              event: 'announce',
+              payload: myPayload,
+            });
           }
         });
     }
@@ -243,7 +275,7 @@ export const ProximityProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         channelRef.current = null;
       }
     };
-  }, [enabled, profile, campus.id, customMessage, fireSpark]);
+  }, [enabled, profile, campus.shortCode, customMessage, fireSpark]);
 
   useEffect(() => {
     if (!enabled || !profile || !channelRef.current) return;

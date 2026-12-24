@@ -149,7 +149,6 @@ export const RadarDashboard: React.FC = () => {
         supabase
           .from('whispers')
           .select('id, caption, created_at, expires_at')
-          .eq('university_id', campus.id)
           .gt('expires_at', nowIso)
           .gte('created_at', thirtyDaysAgoIso)
           .order('created_at', { ascending: false })
@@ -157,7 +156,6 @@ export const RadarDashboard: React.FC = () => {
         supabase
           .from('posts')
           .select('id, content_text, created_at, expires_at')
-          .eq('university_id', campus.id)
           .gt('expires_at', nowIso)
           .gte('created_at', thirtyDaysAgoIso)
           .order('created_at', { ascending: false })
@@ -167,7 +165,6 @@ export const RadarDashboard: React.FC = () => {
           .select(
             'id, university_id, author_id, title, description, category, status, status_note, upvotes_count, comments_count, created_at'
           )
-          .eq('university_id', campus.id)
           .eq('is_hidden', false)
           .gte('created_at', thirtyDaysAgoIso)
           .order('created_at', { ascending: false })
@@ -196,6 +193,7 @@ export const RadarDashboard: React.FC = () => {
 
       if (postsRes.data) {
         postsRes.data.forEach((p) => {
+          if ((p.content_text || '').startsWith('[EXAM_COUNTDOWN]')) return;
           const hit = classifyContent(p.content_text || '');
           if (hit) {
             detected.push({
@@ -267,8 +265,10 @@ export const RadarDashboard: React.FC = () => {
       .subscribe();
 
     const interval = window.setInterval(() => {
-      void loadRadarData();
-    }, 30000);
+      if (document.visibilityState === 'visible') {
+        void loadRadarData();
+      }
+    }, 1000);
 
     return () => {
       window.clearInterval(interval);

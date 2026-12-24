@@ -7,6 +7,7 @@ interface StorySongPlayerProps {
   compact?: boolean;
   autoPlay?: boolean;
   muted?: boolean;
+  paused?: boolean;
   onToggleMute?: () => void;
   darkOverlay?: boolean;
 }
@@ -16,6 +17,7 @@ export const StorySongPlayer: React.FC<StorySongPlayerProps> = ({
   compact = false,
   autoPlay = false,
   muted = false,
+  paused = false,
   onToggleMute,
   darkOverlay = false,
 }) => {
@@ -40,6 +42,26 @@ export const StorySongPlayer: React.FC<StorySongPlayerProps> = ({
     el.muted = muted;
   }, [muted]);
 
+  // Pause / resume when parent story viewer is paused or held
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || song.kind !== 'audio') return;
+    if (paused) {
+      clearClipTimer();
+      el.pause();
+      setIsPlaying(false);
+    } else if (autoPlay) {
+      el.muted = muted;
+      el.play()
+        .then(() => {
+          setIsPlaying(true);
+        })
+        .catch(() => {
+          setIsPlaying(false);
+        });
+    }
+  }, [paused, autoPlay, muted, song.kind]);
+
   useEffect(() => {
     const el = audioRef.current;
     if (!el || song.kind !== 'audio' || !autoPlay) return;
@@ -53,6 +75,10 @@ export const StorySongPlayer: React.FC<StorySongPlayerProps> = ({
         // ignore seek error
       }
       el.muted = muted;
+      if (paused) {
+        setIsPlaying(false);
+        return;
+      }
       el.play()
         .then(() => {
           setIsPlaying(true);
@@ -76,6 +102,12 @@ export const StorySongPlayer: React.FC<StorySongPlayerProps> = ({
     return () => {
       clearClipTimer();
       el.pause();
+      el.muted = true;
+      try {
+        el.currentTime = 0;
+      } catch {
+        // ignore reset error
+      }
     };
   }, [song.url, song.kind, autoPlay, startSec, clipDuration]);
 

@@ -64,7 +64,6 @@ export const LibraryCatalog: React.FC = () => {
           .select(
             'id, university_id, uploader_id, course_code, faculty, title, description, category, file_url, file_size_bytes, mime_type, page_count, is_approved, created_at, upvotes_count, downloads_count, is_hidden_pending_review'
           )
-          .eq('university_id', campus.id)
           .eq('is_hidden_pending_review', false)
           .order('created_at', { ascending: false })
           .limit(150),
@@ -105,14 +104,14 @@ export const LibraryCatalog: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [campus.id, campus.name, profile]);
+  }, [campus.name, profile]);
 
   useEffect(() => {
     void loadResources();
     if (!isSupabaseConfigured || !profile) return;
 
     const channel = supabase
-      .channel(`library-live-${campus.id}`)
+      .channel('library-live-global')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'resources' },
@@ -120,10 +119,17 @@ export const LibraryCatalog: React.FC = () => {
       )
       .subscribe();
 
+    const refreshInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadResources();
+      }
+    }, 1000);
+
     return () => {
+      window.clearInterval(refreshInterval);
       void supabase.removeChannel(channel);
     };
-  }, [campus.id, loadResources, profile]);
+  }, [loadResources, profile]);
 
   const filteredResources = resources.filter((res) => {
     if (selectedCategory !== 'all' && res.category !== selectedCategory) return false;

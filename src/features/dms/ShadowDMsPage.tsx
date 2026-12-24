@@ -13,11 +13,13 @@ import {
   fetchProfilesMap,
   lookupProfileByHandle,
   searchProfilesByHandle,
+  listRecentProfiles,
   ProfilePreview,
   triggerExpiredCleanup,
 } from '../../lib/profiles';
 import { formatRelativeTime, generateId } from '../../lib/utils';
 import { playHapticSound } from '../../utils/sound';
+import { pickSupportedAudioMimeType } from '../../utils/voiceEffects';
 import {
   Send,
   Plus,
@@ -151,6 +153,7 @@ export const ShadowDMsPage: React.FC = () => {
           content: row.content,
           mediaType: row.media_type,
           mediaUrl: row.media_url || undefined,
+          voiceUrl: row.media_type === 'voice' ? row.media_url || undefined : undefined,
           expiresAt: row.expires_at,
           viewOnce: row.view_once,
           viewedAt: row.viewed_at,
@@ -181,7 +184,7 @@ export const ShadowDMsPage: React.FC = () => {
               : last.content.replace(/^\[PACKET\] /, '[Mystery Packet] ')
             : undefined,
           lastMessageTime: last ? formatRelativeTime(last.createdAt) : undefined,
-          unreadCount: 0,
+          unreadCount: convMsgs.filter((m) => m.senderId !== profile.id && !m.readAt).length,
           ttlDuration: c.ttl_duration,
           createdAt: c.created_at,
           isSynced: true,
@@ -237,29 +240,42 @@ export const ShadowDMsPage: React.FC = () => {
       )
       .subscribe();
 
+    const refreshInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadConversations();
+      }
+    }, 1000);
+
     return () => {
       window.clearInterval(pruneInterval);
+      window.clearInterval(refreshInterval);
       void supabase.removeChannel(channel);
     };
   }, [profile, loadConversations]);
 
-  // Debounced live search of real QuadAnon profiles in Supabase
+  // Debounced live search of real QuadAnon profiles in Supabase (shows recent users immediately)
   useEffect(() => {
     if (!isNewChatOpen) return;
     const trimmed = targetHandle.trim().replace(/^@/, '');
     setSearchError(null);
-    if (!trimmed) {
+    if (!isSupabaseConfigured) {
       setUserSearchResults([]);
       setIsSearchingUsers(false);
+      setSearchError(
+        'Supabase env vars (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY) are not configured in your .env file.'
+      );
       return;
     }
     setIsSearchingUsers(true);
     const timer = window.setTimeout(() => {
-      void searchProfilesByHandle(trimmed, profile?.id).then((results) => {
+      const req = trimmed
+        ? searchProfilesByHandle(trimmed, profile?.id)
+        : listRecentProfiles(profile?.id);
+      void req.then((results) => {
         setUserSearchResults(results);
         setIsSearchingUsers(false);
       });
-    }, 220);
+    }, 180);
     return () => window.clearTimeout(timer);
   }, [isNewChatOpen, targetHandle, profile?.id]);
 
@@ -358,7 +374,23 @@ export const ShadowDMsPage: React.FC = () => {
           return true;
         }
 
-        // Create a real point-to-point 2-way conversation in Supabase
+        // 1. Preferred atomic SECURITY DEFINER RPC (bound to `supabase` so `this.rest` is preserved)
+        const rpcFn = supabase.rpc.bind(supabase) as unknown as (
+          fn: string,
+          args: Record<string, unknown>
+        ) => Promise<{ data: unknown; error: { message: string } | null }>;
+        const { data: rpcConvId, error: rpcErr } = await rpcFn('create_dm_conversation', {
+          target_user_id: targetProfile.id,
+          p_ttl: ttl,
+        });
+
+        if (!rpcErr && typeof rpcConvId === 'string' && rpcConvId) {
+          await loadConversations();
+          setActiveConversationId(rpcConvId);
+          return true;
+        }
+
+        // 2. Fallback direct insert (only succeeds when permissive RLS is enabled)
         const { data: createdConv, error: convErr } = await supabase
           .from('conversations')
           .insert({ university_id: targetProfile.universityId || campus.id, ttl_duration: ttl })
@@ -366,7 +398,9 @@ export const ShadowDMsPage: React.FC = () => {
           .single();
 
         if (convErr || !createdConv?.id) {
-          showToast('Could not create conversation in database');
+          const reason = rpcErr?.message || convErr?.message || 'RLS blocked insert';
+          setSearchError(`Could not create conversation: ${reason}`);
+          showToast(`Could not create conversation: ${reason}`);
           return false;
         }
 
@@ -393,8 +427,10 @@ export const ShadowDMsPage: React.FC = () => {
         setConversations((prev) => [newConv, ...prev.filter((c) => c.id !== newConv.id)]);
         setActiveConversationId(newConv.id);
         return true;
-      } catch {
-        showToast('Database error opening chat');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setSearchError(`Database error opening chat: ${msg}`);
+        showToast(`Database error: ${msg}`);
         return false;
       }
     },
@@ -432,6 +468,7 @@ export const ShadowDMsPage: React.FC = () => {
         sender_id: profile.id,
         content: newMsg.isRedPacket ? `[PACKET] ${newMsg.content}` : newMsg.content,
         media_type: newMsg.mediaType || 'text',
+        media_url: newMsg.mediaUrl || newMsg.voiceUrl || null,
         expires_at: newMsg.expiresAt,
         view_once: newMsg.viewOnce,
       };
@@ -546,62 +583,68 @@ export const ShadowDMsPage: React.FC = () => {
 
   const startVoice = async () => {
     if (!activeConversationId) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      showToast('Voice recording is not supported in this browser.');
+      return;
+    }
     setRecordSeconds(0);
     audioChunksRef.current = [];
+    const startedAt = Date.now();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
+      const preferredMime = pickSupportedAudioMimeType();
+      const mr = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
       mediaRecorderRef.current = mr;
       mr.ondataavailable = (e) => {
         if (e.data.size > 0) audioChunksRef.current.push(e.data);
       };
       mr.onstop = () => {
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        const url = URL.createObjectURL(blob);
+        const mime = mr.mimeType || preferredMime || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: mime });
         stream.getTracks().forEach((t) => t.stop());
-        void appendMessage(
-          {
-            id: generateId(),
-            conversationId: activeConversationId,
-            senderId: profile?.id || 'anon',
-            senderHandle: profile?.handle || 'CampusStudent',
-            content: 'Voice note',
-            mediaType: 'voice',
-            voiceUrl: url,
-            voiceDurationSec: Math.max(1, recordSeconds),
-            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-            viewOnce: false,
-            viewedAt: null,
-            readAt: null,
-            createdAt: new Date().toISOString(),
-            reactions: [],
-          },
-          '[Voice note]'
-        );
+        if (blob.size === 0) {
+          showToast('No audio captured — try recording again.');
+          return;
+        }
+        const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl) {
+            showToast('Could not encode voice note.');
+            return;
+          }
+          void appendMessage(
+            {
+              id: generateId(),
+              conversationId: activeConversationId,
+              senderId: profile?.id || 'anon',
+              senderHandle: profile?.handle || 'CampusStudent',
+              content: `Voice note (${durationSec}s)`,
+              mediaType: 'voice',
+              mediaUrl: dataUrl,
+              voiceUrl: dataUrl,
+              voiceDurationSec: durationSec,
+              expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+              viewOnce: false,
+              viewedAt: null,
+              readAt: null,
+              createdAt: new Date().toISOString(),
+              reactions: [],
+            },
+            '[Voice note]'
+          );
+        };
+        reader.readAsDataURL(blob);
       };
-      mr.start();
+      mr.start(250);
       setIsRecording(true);
+      playHapticSound('click');
       recordTimerRef.current = window.setInterval(() => setRecordSeconds((s) => s + 1), 1000);
     } catch {
-      void appendMessage(
-        {
-          id: generateId(),
-          conversationId: activeConversationId,
-          senderId: profile?.id || 'anon',
-          senderHandle: profile?.handle || 'CampusStudent',
-          content: 'Voice note',
-          mediaType: 'voice',
-          voiceDurationSec: 4,
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-          viewOnce: false,
-          viewedAt: null,
-          readAt: null,
-          createdAt: new Date().toISOString(),
-          reactions: [],
-        },
-        '[Voice note]'
-      );
-      showToast('Mic unavailable — sent demo voice note');
+      showToast('Microphone permission denied — allow mic access to send voice notes.');
     }
   };
 
@@ -791,15 +834,24 @@ export const ShadowDMsPage: React.FC = () => {
                       {conv.participantHandle.slice(0, 1).toUpperCase()}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between font-mono text-xs">
+                      <div className="flex items-center justify-between gap-2 font-mono text-xs">
                         <span className="truncate font-bold text-[var(--text)]">
                           @{conv.participantHandle}
                         </span>
-                        <span className="text-[10px] text-[var(--muted)]">{conv.ttlDuration}</span>
+                        <span className="shrink-0 text-[10px] text-[var(--muted)]">
+                          {conv.ttlDuration}
+                        </span>
                       </div>
-                      <p className="mt-0.5 truncate font-mono text-[11px] font-normal text-[var(--muted)]">
-                        {conv.lastMessage || 'Start a discreet chat...'}
-                      </p>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <p className="truncate font-mono text-[11px] font-normal text-[var(--muted)]">
+                          {conv.lastMessage || 'Start a discreet chat...'}
+                        </p>
+                        {conv.unreadCount > 0 && !isSelected && (
+                          <span className="inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-full bg-[var(--accent-crimson)] px-1 font-mono text-[9px] font-extrabold text-white">
+                            {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </button>
                 );
@@ -946,25 +998,30 @@ export const ShadowDMsPage: React.FC = () => {
                             </button>
                           ) : msg.mediaType === 'voice' ? (
                             <div
-                              className={`inline-flex items-center gap-3 rounded-2xl px-3.5 py-2.5 ${
+                              className={`flex max-w-[260px] flex-col gap-1.5 rounded-2xl px-3 py-2.5 ${
                                 isMine
                                   ? 'bg-[var(--accent-teal)] text-white'
                                   : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
                               }`}
                             >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (msg.voiceUrl) new Audio(msg.voiceUrl).play().catch(() => {});
-                                  else playHapticSound('dm');
-                                }}
-                                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/20"
-                              >
-                                <Play size={14} fill="currentColor" />
-                              </button>
-                              <div className="font-mono text-xs font-bold">
-                                Voice Note · 0:{String(msg.voiceDurationSec || 4).padStart(2, '0')}
+                              <div className="flex items-center justify-between gap-2 font-mono text-[10px] font-bold">
+                                <span>Voice Note</span>
+                                {msg.voiceDurationSec ? (
+                                  <span>0:{String(msg.voiceDurationSec).padStart(2, '0')}</span>
+                                ) : null}
                               </div>
+                              {msg.voiceUrl || msg.mediaUrl ? (
+                                <audio
+                                  src={msg.voiceUrl || msg.mediaUrl}
+                                  controls
+                                  preload="metadata"
+                                  className="h-8 w-full min-w-[200px]"
+                                />
+                              ) : (
+                                <span className="font-mono text-[10px] opacity-80">
+                                  Audio unavailable
+                                </span>
+                              )}
                             </div>
                           ) : (
                             <div
