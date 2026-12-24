@@ -1,10 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { Modal } from '../../components/Modal';
 import { AVATAR_STICKER_LIBRARY } from '../../data/avatarLibrary';
 import { playHapticSound } from '../../utils/sound';
 import { AvatarMask } from '../../components/AvatarMask';
 import { Sparkles, Download, Trash2, Building2 } from 'lucide-react';
+import {
+  ONLINE_AVATAR_COLLECTIONS,
+  getDiceBearAvatarUrl,
+  generateRandomSeed,
+} from '../../data/onlineAvatars';
 
 export const ProfileModal: React.FC = () => {
   const { profile, campus, activeModal, closeModal, setProfile, signOut } = useAuth();
@@ -12,6 +17,36 @@ export const ProfileModal: React.FC = () => {
   const [selectedAvatar, setSelectedAvatar] = useState(profile?.avatarStyle || 'phantom_ghostling');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Avatar modes: presets | online | upload
+  const [avatarTab, setAvatarTab] = useState<'presets' | 'online' | 'upload'>('presets');
+  const [onlineCollection, setOnlineCollection] = useState('bottts-neutral');
+  const [modalSeeds, setModalSeeds] = useState<string[]>(() =>
+    Array.from({ length: 8 }, () => generateRandomSeed())
+  );
+  const modalFileRef = useRef<HTMLInputElement | null>(null);
+  const [modalUploadError, setModalUploadError] = useState<string | null>(null);
+
+  const handleModalUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setModalUploadError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setModalUploadError('Please select a PNG, JPG, or WebP image.');
+      return;
+    }
+    if (file.size > 100 * 1024) {
+      setModalUploadError(`Image is ${(file.size / 1024).toFixed(1)} KB. Must be under 100 KB.`);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result as string;
+      if (dataUrl) setSelectedAvatar(dataUrl);
+    };
+    reader.readAsDataURL(file);
+  };
+
 
   useEffect(() => {
     if (activeModal !== 'profile' || !profile) return;
@@ -112,35 +147,150 @@ export const ProfileModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Avatar Stickers */}
+        {/* Avatar Selection */}
         <div>
-          <label className="block text-xs font-mono font-bold text-text-primary mb-1.5 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-peach" aria-hidden="true" />
-            <span>Select Chibi Sticker Avatar</span>
-          </label>
-          <div className="grid grid-cols-4 gap-2">
-            {AVATAR_STICKER_LIBRARY.map((sticker) => {
-              const isSelected = selectedAvatar === sticker.id;
-              return (
-                <button
-                  key={sticker.id}
-                  type="button"
-                  onClick={() => setSelectedAvatar(sticker.id)}
-                  className={`min-h-[68px] p-2 rounded-2xl border text-center transition-all flex flex-col items-center justify-center space-y-1 ${
-                    isSelected
-                      ? 'bg-white/15 border-mint shadow-md scale-105'
-                      : 'bg-canvas border-border-glass hover:border-text-muted'
-                  }`}
-                >
-                  <AvatarMask avatarStyle={sticker.id} size={32} />
-                  <span className="text-[10px] font-mono text-text-secondary truncate w-full">
-                    {sticker.name}
-                  </span>
-                </button>
-              );
-            })}
+          <div className="mb-2 flex items-center justify-between">
+            <label className="text-xs font-mono font-bold text-text-primary flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-peach" aria-hidden="true" />
+              <span>Choose Avatar</span>
+            </label>
+            <div className="flex items-center gap-1">
+              <AvatarMask avatarStyle={selectedAvatar} size={24} />
+            </div>
           </div>
+
+          <div className="mb-3 flex rounded-xl bg-canvas p-1 text-[11px] font-mono border border-border-glass">
+            <button
+              type="button"
+              onClick={() => setAvatarTab('presets')}
+              className={`flex-1 py-1 rounded-lg text-center transition ${
+                avatarTab === 'presets' ? 'bg-white/20 text-text-primary font-bold' : 'text-text-muted hover:text-text-primary'
+              }`}
+            >
+              Stickers
+            </button>
+            <button
+              type="button"
+              onClick={() => setAvatarTab('online')}
+              className={`flex-1 py-1 rounded-lg text-center transition ${
+                avatarTab === 'online' ? 'bg-white/20 text-text-primary font-bold' : 'text-text-muted hover:text-text-primary'
+              }`}
+            >
+              Online Hub
+            </button>
+            <button
+              type="button"
+              onClick={() => setAvatarTab('upload')}
+              className={`flex-1 py-1 rounded-lg text-center transition ${
+                avatarTab === 'upload' ? 'bg-white/20 text-text-primary font-bold' : 'text-text-muted hover:text-text-primary'
+              }`}
+            >
+              Upload PNG
+            </button>
+          </div>
+
+          {avatarTab === 'presets' && (
+            <div className="grid grid-cols-4 gap-2">
+              {AVATAR_STICKER_LIBRARY.map((sticker) => {
+                const isSelected = selectedAvatar === sticker.id;
+                return (
+                  <button
+                    key={sticker.id}
+                    type="button"
+                    onClick={() => setSelectedAvatar(sticker.id)}
+                    className={`min-h-[64px] p-2 rounded-2xl border text-center transition-all flex flex-col items-center justify-center space-y-1 ${
+                      isSelected
+                        ? 'bg-white/15 border-mint shadow-md scale-105'
+                        : 'bg-canvas border-border-glass hover:border-text-muted'
+                    }`}
+                  >
+                    <AvatarMask avatarStyle={sticker.id} size={30} />
+                    <span className="text-[10px] font-mono text-text-secondary truncate w-full">
+                      {sticker.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {avatarTab === 'online' && (
+            <div>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <select
+                  value={onlineCollection}
+                  onChange={(e) => setOnlineCollection(e.target.value)}
+                  className="rounded-xl border border-border-glass bg-canvas px-2 py-1 text-[11px] font-mono text-text-primary outline-none"
+                >
+                  {ONLINE_AVATAR_COLLECTIONS.map((c) => (
+                    <option key={c.id} value={c.style}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setModalSeeds(Array.from({ length: 8 }, () => generateRandomSeed()))}
+                  className="rounded-xl border border-border-glass bg-canvas px-2.5 py-1 text-[11px] font-mono text-mint hover:bg-white/10"
+                >
+                  🎲 Shuffle
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {modalSeeds.map((seed) => {
+                  const url = getDiceBearAvatarUrl(onlineCollection, seed);
+                  const isSelected = selectedAvatar === url;
+                  return (
+                    <button
+                      key={seed}
+                      type="button"
+                      onClick={() => setSelectedAvatar(url)}
+                      className={`min-h-[64px] p-2 rounded-2xl border text-center transition-all flex flex-col items-center justify-center space-y-1 ${
+                        isSelected
+                          ? 'bg-white/15 border-mint shadow-md scale-105'
+                          : 'bg-canvas border-border-glass hover:border-text-muted'
+                      }`}
+                    >
+                      <AvatarMask avatarStyle={url} size={32} />
+                      <span className="text-[9px] font-mono text-text-secondary truncate w-full">
+                        {seed.split('_')[0]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {avatarTab === 'upload' && (
+            <div>
+              <input
+                type="file"
+                ref={modalFileRef}
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleModalUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => modalFileRef.current?.click()}
+                className="w-full flex flex-col items-center justify-center rounded-2xl border border-dashed border-border-glass bg-canvas p-4 text-center hover:border-mint transition"
+              >
+                <AvatarMask avatarStyle={selectedAvatar} size={44} className="mb-2" />
+                <span className="text-xs font-mono font-bold text-text-primary">
+                  Click to select PNG from device
+                </span>
+                <span className="text-[10px] font-mono text-text-muted mt-0.5">
+                  Must be under 100 KB
+                </span>
+              </button>
+              {modalUploadError && (
+                <p className="mt-1 text-xs text-danger font-mono">{modalUploadError}</p>
+              )}
+            </div>
+          )}
         </div>
+
 
         {saveError && (
           <p role="alert" className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-xs text-danger">

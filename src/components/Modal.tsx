@@ -21,6 +21,12 @@ export const Modal: React.FC<ModalProps> = ({
   const modalRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedElementRef = useRef<HTMLElement | null>(null);
 
+  // Keep the latest onClose without restarting the main effect
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!isOpen) return;
 
@@ -43,7 +49,7 @@ export const Modal: React.FC<ModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
 
@@ -80,7 +86,7 @@ export const Modal: React.FC<ModalProps> = ({
         previouslyFocusedElementRef.current.focus();
       }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -124,7 +130,7 @@ export const Modal: React.FC<ModalProps> = ({
           <button
             onClick={onClose}
             aria-label="Close dialog"
-            className="p-2 rounded-xl text-text-muted hover:text-text-primary hover:bg-white/10 transition-colors"
+            className="p-2 rounded-xl text-text-muted hover:text-text-primary hover:bg-surface transition-colors"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>

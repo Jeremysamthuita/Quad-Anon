@@ -1,15 +1,5 @@
 import React from 'react';
-
-const AVATAR_TONES: Record<string, string> = {
-  chibi_kitsune: 'var(--color-lavender)',
-  cyber_neko: 'var(--color-bubblegum)',
-  boba_bear: 'var(--color-mint)',
-  mecha_bunny: 'var(--color-peach)',
-  shadow_dragon: 'var(--color-cyan)',
-  astroneko: 'var(--color-lemon)',
-  sakura_finch: 'var(--color-lavender)',
-  phantom_ghostling: 'var(--color-bubblegum)',
-};
+import { AVATAR_STICKER_LIBRARY } from '../data/avatarLibrary';
 
 interface AvatarMaskProps {
   avatarStyle: string;
@@ -21,28 +11,35 @@ export const AvatarMask: React.FC<AvatarMaskProps> = ({
   avatarStyle,
   size = 28,
   className = '',
-}) => (
-  <span
-    className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full ${className}`}
-    style={{
-      width: size,
-      height: size,
-      backgroundColor: AVATAR_TONES[avatarStyle] ?? 'var(--color-lavender)',
-    }}
-  >
-    <svg
-      viewBox="0 0 24 24"
-      width={Math.round(size * 0.78)}
-      height={Math.round(size * 0.78)}
-      fill="none"
-      aria-hidden="true"
+}) => {
+  // Only load images from places we trust
+  const storageUrl = import.meta.env.VITE_SUPABASE_URL
+    ? `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/`
+    : null;
+  const allowed = ['data:image/', 'blob:', 'https://api.dicebear.com/'];
+  if (storageUrl) allowed.push(storageUrl);
+
+  const isImage = allowed.some((prefix) => avatarStyle?.startsWith(prefix));
+  const sticker = AVATAR_STICKER_LIBRARY.find((s) => s.id === avatarStyle);
+
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full ${className}`}
+      style={{ width: size, height: size, backgroundColor: 'var(--surface-2)' }}
     >
-      <path
-        d="M4 6c4-2 12-2 16 0v6c0 4-4 7-8 8-4-1-8-4-8-8z"
-        fill="var(--text)"
-      />
-      <circle cx="9" cy="11" r="1.6" fill="var(--bg)" />
-      <circle cx="15" cy="11" r="1.6" fill="var(--bg)" />
-    </svg>
-  </span>
-);
+      {isImage ? (
+        <img
+          src={avatarStyle}
+          alt="Avatar"
+          referrerPolicy="no-referrer"
+          className="h-full w-full object-cover"
+          loading="lazy"
+        />
+      ) : (
+        <span aria-hidden="true" style={{ fontSize: size * 0.6, lineHeight: 1 }}>
+          {sticker?.emoji ?? '👻'}
+        </span>
+      )}
+    </span>
+  );
+};

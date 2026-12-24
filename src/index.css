@@ -1,58 +1,68 @@
-/* src/index.css — REPLACE ENTIRE FILE */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 @import 'tailwindcss';
 
-/* ── Tailwind 4 theme tokens ───────────────────────────────────────────────
-   Every utility class used in the app must map to --color-* here.
-   This is what un-breaks bg-bubblegum, text-mint, bg-surface, etc.        */
+/* Map Tailwind theme tokens to CSS variables so Light / Dark / System themes
+   switch cleanly across every page while preserving existing utility class names.
+   All colors are crisp, vibrant SOLIDS — zero gradients, zero neon glow. */
 @theme {
   --font-sans: 'Inter', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
 
-  /* Base canvas */
-  --color-canvas: #0A0912;
-  --color-nebula: #1A1730;
-  --color-surface: #15101f;
-  --color-surface-elevated: #1e1730;
+  --color-canvas: var(--bg);
+  --color-nebula: var(--surface-subtle);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-2);
 
-  /* Glass borders */
-  --color-border-glass: rgba(255, 255, 255, 0.12);
-  --color-border-glass-strong: rgba(255, 255, 255, 0.18);
+  --color-border-glass: var(--border);
+  --color-border-glass-strong: var(--border-strong);
 
-  /* Dopamine pastel pops */
-  --color-bubblegum: #FF6FD8;
-  --color-mint: #6FFFE0;
-  --color-peach: #FFB27A;
-  --color-lavender: #B794F6;
-  --color-lemon: #FFE66D;
-  --color-cyan: #5EEAD4;
+  --color-bubblegum: var(--accent-blue);     /* Quad primary solid cobalt */
+  --color-mint: var(--accent-emerald);       /* DMs / Connect solid emerald */
+  --color-lavender: var(--accent-teal);      /* Shadow DMs solid teal */
+  --color-cyan: var(--accent-sky);           /* Info / QR solid sky blue */
+  --color-peach: var(--accent-coral);        /* Whispers solid coral orange */
+  --color-lemon: var(--accent-amber);        /* Streaks / Spark solid amber gold */
 
-  /* Text */
-  --color-text-primary: #F0EEFF;
-  --color-text-secondary: rgba(240, 238, 255, 0.62);
-  --color-text-muted: rgba(240, 238, 255, 0.38);
+  --color-text-primary: var(--text);
+  --color-text-secondary: var(--muted);
+  --color-text-muted: var(--text-subtle);
 
-  /* Semantic */
-  --color-resolved: #8A9A86;
-  --color-danger: #FF5C7A;
+  --color-resolved: var(--accent-emerald);
+  --color-danger: var(--accent-crimson);
 }
 
-/* ── Legacy CSS variables used inline in a few components ─────────────── */
-:root {
+/* Dark Mode (Default) — Obsidian & Charcoal with Vibrant Solid Accents */
+:root,
+:root.dark {
   color-scheme: dark;
 
-  --bg: #0A0912;
-  --surface: #15101f;
-  --surface-2: #1e1730;
-  --border: rgba(255, 255, 255, 0.12);
-  --text: #F0EEFF;
-  --muted: rgba(240, 238, 255, 0.62);
-  --primary: #FF6FD8;
-  --accent: #6FFFE0;
-  --bubble: #1e1730;
-  --bubble-me: #7A4BC4;
-  --warn: #FFB27A;
-  --danger: #FF5C7A;
+  --bg: #0F1115;
+  --surface-subtle: #14171C;
+  --surface: #181C22;
+  --surface-2: #222730;
+  --border: #2E3540;
+  --border-strong: #434C5C;
+
+  --text: #F4F6F9;
+  --muted: #A9B2C0;
+  --text-subtle: #788294;
+
+  /* Vibrant Solid Accent Colors (No Gradients, No Neon Purple) */
+  --accent-blue: #3B82F6;
+  --accent-coral: #F97316;
+  --accent-emerald: #10B981;
+  --accent-teal: #14B8A6;
+  --accent-sky: #0EA5E9;
+  --accent-amber: #F59E0B;
+  --accent-crimson: #EF4444;
+  --accent-rose: #F43F5E;
+
+  --primary: var(--accent-blue);
+  --accent: var(--accent-coral);
+  --bubble: var(--surface-2);
+  --bubble-me: #0D9488;
+  --warn: var(--accent-amber);
+  --danger: var(--accent-crimson);
 
   --bg-canvas: var(--bg);
   --bg-surface: var(--surface);
@@ -60,129 +70,191 @@
   --border-glass: var(--border);
   --text-primary: var(--text);
   --text-secondary: var(--muted);
-  --text-muted: var(--muted);
+  --text-muted: var(--text-subtle);
+
+  --tooltip-bg: #F4F6F9;
+  --tooltip-text: #0F1115;
+  --shadow-card: 0 8px 24px -12px rgba(0, 0, 0, 0.55);
+  --shadow-float: 0 14px 36px -14px rgba(0, 0, 0, 0.65);
+}
+
+/* Light Mode — Crisp Alabaster & Pure White with High-Contrast Solid Accents */
+:root.light {
+  color-scheme: light;
+
+  --bg: #F4F6F9;
+  --surface-subtle: #ECEFF4;
+  --surface: #FFFFFF;
+  --surface-2: #E8ECF2;
+  --border: #D3DAE4;
+  --border-strong: #B4BECC;
+
+  --text: #0F172A;
+  --muted: #475569;
+  --text-subtle: #64748B;
+
+  /* Same vibrant solid family tuned for sharp contrast on light surfaces */
+  --accent-blue: #2563EB;
+  --accent-coral: #EA580C;
+  --accent-emerald: #059669;
+  --accent-teal: #0D9488;
+  --accent-sky: #0284C7;
+  --accent-amber: #D97706;
+  --accent-crimson: #DC2626;
+  --accent-rose: #E11D48;
+
+  --primary: var(--accent-blue);
+  --accent: var(--accent-coral);
+  --bubble: #E8ECF2;
+  --bubble-me: #0D9488;
+  --warn: var(--accent-amber);
+  --danger: var(--accent-crimson);
+
+  --bg-canvas: var(--bg);
+  --bg-surface: var(--surface);
+  --bg-surface-elevated: var(--surface-2);
+  --border-glass: var(--border);
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --text-muted: var(--text-subtle);
+
+  --tooltip-bg: #0F172A;
+  --tooltip-text: #F8FAFC;
+  --shadow-card: 0 6px 20px -10px rgba(15, 23, 42, 0.14);
+  --shadow-float: 0 12px 32px -12px rgba(15, 23, 42, 0.2);
 }
 
 html {
   background: var(--bg);
   color: var(--text);
   -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.22s ease, color 0.22s ease;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
   background: var(--bg);
-  /* Subtle nebula glow behind everything */
-  background-image:
-    radial-gradient(ellipse 80% 60% at 20% 0%, rgba(183, 148, 246, 0.10), transparent 60%),
-    radial-gradient(ellipse 60% 50% at 100% 100%, rgba(111, 255, 224, 0.06), transparent 60%);
   color: var(--text);
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-weight: 500;
   overflow-x: hidden;
+  transition: background-color 0.22s ease, color 0.22s ease;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+}
 
-button, input, textarea, select { font: inherit; }
-button { cursor: pointer; }
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
 
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-blue);
   outline-offset: 2px;
-  border-radius: 8px;
 }
 
-/* ── The Glass Recipe — every card in the app uses this ───────────────── */
+/* Solid clean card utilities — keeping legacy names for compatibility */
 @utility water-glass-card {
-  background: rgba(255, 255, 255, 0.05);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  backdrop-filter: blur(24px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  border-radius: 16px;
-  box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: var(--shadow-card);
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
 }
 
 @utility glass-edge {
-  background: rgba(255, 255, 255, 0.06);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 20px;
 }
 
-/* ── Nav Beam — now driven by --i set on .nav-beam itself ─────────────── */
-.nav-beam {
-  position: fixed;
-  background: rgba(21, 16, 31, 0.85);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  backdrop-filter: blur(20px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
-  overflow: hidden;
+/* Solid vibrant scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
 }
-
-/* Top gradient indicator that slides with --i */
-.nav-beam::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 20%;
-  height: 3px;
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
   border-radius: 999px;
-  background: linear-gradient(90deg, #FF6FD8, #B794F6);
-  transform: translateX(calc(var(--i, 0) * 100%));
-  transition: transform 0.45s cubic-bezier(0.34, 1.3, 0.5, 1);
-  box-shadow: 0 0 12px rgba(255, 111, 216, 0.6);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-/* Soft radial glow that trails the active tab */
-.nav-beam::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 20%;
-  height: 100%;
-  background: radial-gradient(ellipse at center, rgba(183, 148, 246, 0.22), transparent 70%);
-  transform: translateX(calc(var(--i, 0) * 100%));
-  transition: transform 0.45s cubic-bezier(0.34, 1.3, 0.5, 1);
-  pointer-events: none;
-}
-
-.nav-beam a { position: relative; z-index: 1; }
-.nav-beam a:active svg { transform: scale(0.88); }
-.nav-beam svg { transition: transform 0.2s ease; }
-
-.nav-beam a[aria-selected='true'] svg {
-  color: var(--accent);
-  filter: drop-shadow(0 0 8px rgba(111, 255, 224, 0.7));
-}
-
-/* Remove the old broken beam-indicator span styles if that span still exists */
-.beam-indicator { display: none !important; }
-
-@media (prefers-reduced-motion: reduce) {
-  .nav-beam::before,
-  .nav-beam::after,
-  .nav-beam svg {
-    animation: none;
-    transition: none;
+/* Custom Animations */
+@keyframes throw-out {
+  0% {
+    transform: translateY(0) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  25% {
+    transform: translateY(10px) scale(0.96) rotate(-3deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-140px) translateX(60px) scale(0.75) rotate(14deg);
+    opacity: 0;
   }
 }
 
-/* Scrollbar */
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb {
-  background: rgba(183, 148, 246, 0.25);
-  border-radius: 999px;
+@keyframes soft-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
 }
-::-webkit-scrollbar-track { background: transparent; }
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.animate-throw-out {
+  animation: throw-out 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-soft-float {
+  animation: soft-float 4.2s ease-in-out infinite;
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 1.9s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+/* Safe area padding for notched mobile devices */
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-soft-float,
+  .animate-pulse-ring,
+  .animate-throw-out {
+    animation: none;
+  }
+}

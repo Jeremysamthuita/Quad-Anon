@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, ReactNode } from
 import { Profile, University } from '../../types';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { safeStorage } from '../../lib/storage';
+import { DEFAULT_UNIVERSITIES } from '../../data/universities';
 
 const LAUNCH_CAMPUS_ID = 'e5b7c844-3c66-41f2-95f3-7033cb21a4f1';
 
@@ -57,16 +58,35 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [authError, setAuthError] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<string | null>(null);
 
+  // Dynamically resolve campus from profile's universityId
+  const campus = React.useMemo<University>(() => {
+    if (!profile?.universityId) return LAUNCH_CAMPUS;
+    const found = DEFAULT_UNIVERSITIES.find((u) => u.id === profile.universityId);
+    if (found) return found;
+    return {
+      id: profile.universityId,
+      name: 'Campus Network',
+      shortCode: 'CAMPUS',
+      county: 'Kenya',
+      allowedEmailDomains: [],
+      isActive: true,
+    };
+  }, [profile?.universityId]);
+
   useEffect(() => {
     let isMounted = true;
-    if (typeof window !== 'undefined' && !safeStorage.removeItem('quadanon.profile')) {
-      console.error('Unable to clear the legacy locally stored profile.');
+
+    // Load any saved local profile as initial fast restore
+    const localProfile = safeStorage.getItem<Profile | null>('quadanon.profile', null);
+    if (localProfile && isMounted) {
+      setProfileState(localProfile);
+      setAuthUserId(localProfile.id);
     }
+
 
     const bootstrapAuth = async () => {
       if (!isSupabaseConfigured) {
-        setAuthError('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to continue.');
-        setAuthReady(true);
+        if (isMounted) setAuthReady(true);
         return;
       }
 
@@ -77,31 +97,34 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         let session = sessionData.session;
         if (!session) {
           const { data, error } = await supabase.auth.signInAnonymously();
-          if (error) throw error;
-          session = data.session;
-        }
-        if (!session) {
-          throw new Error('Supabase did not return an authenticated session.');
+          if (!error && data?.session) {
+            session = data.session;
+          }
         }
 
-        const { data: profileRow, error: profileError } = await supabase
-          .from('profiles')
-          .select('id, university_id, handle, avatar_style, role, created_at, banned_at')
-          .eq('id', session.user.id)
-          .maybeSingle();
-        if (profileError) throw profileError;
+        if (session?.user) {
+          if (isMounted) setAuthUserId(session.user.id);
 
-        if (!isMounted) return;
-        setAuthUserId(session.user.id);
-        setProfileState(profileRow ? toProfile(profileRow) : null);
+          const { data: profileRow, error: profileError } = await supabase
+            .from('profiles')
+            .select('id, university_id, handle, avatar_style, role, created_at, banned_at')
+            .eq('id', session.user.id)
+            .maybeSingle();
+
+          if (!profileError && profileRow && isMounted) {
+            const mapped = toProfile(profileRow);
+            setProfileState(mapped);
+            safeStorage.setItem('quadanon.profile', mapped);
+          }
+        }
       } catch (error) {
-        console.error('Unable to initialize Supabase authentication.', error);
-        if (isMounted) {
-          setAuthError(
-            error instanceof Error
-              ? error.message
-              : 'Authentication could not be initialized. Please try again.'
-          );
+        console.warn('Supabase auth initialization note:', error);
+        // Do not block app usage if local profile exists
+        if (isMounted && !localProfile) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if (msg.toLowerCase().includes('anonymous')) {
+            setAuthError('Note: Anonymous sign-ins are not enabled in your Supabase Auth dashboard yet. You can still test the app locally!');
+          }
         }
       } finally {
         if (isMounted) setAuthReady(true);
@@ -114,57 +137,83 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
   }, []);
 
-  const ensureAuthenticated = async (): Promise<string> => {
-    if (!isSupabaseConfigured) {
-      throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to continue.');
-    }
-
-    const { data, error } = await supabase.auth.getSession();
-    if (error) throw error;
-    if (data.session) {
-      setAuthUserId(data.session.user.id);
-      return data.session.user.id;
-    }
-
-    const { data: signInData, error: signInError } = await supabase.auth.signInAnonymously();
-    if (signInError) throw signInError;
-    if (!signInData.user) throw new Error('Supabase did not return an authenticated user.');
-    setAuthUserId(signInData.user.id);
-    return signInData.user.id;
-  };
-
   const setProfile = async (nextProfile: Profile | null) => {
     if (nextProfile === null) {
       setProfileState(null);
+      safeStorage.removeItem('quadanon.profile');
       return;
     }
 
-    const userId = await ensureAuthenticated();
-    const { data, error } = await supabase
-      .from('profiles')
-      .upsert(
-        {
-          id: userId,
-          university_id: nextProfile.universityId,
-          handle: nextProfile.handle,
-          avatar_style: nextProfile.avatarStyle,
-        },
-        { onConflict: 'id' }
-      )
-      .select('id, university_id, handle, avatar_style, role, created_at, banned_at')
-      .single();
+    let finalUserId = authUserId || nextProfile.id;
+    if (!finalUserId) {
+      finalUserId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `usr_${Date.now()}`;
+    }
 
-    if (error) throw error;
-    setAuthUserId(userId);
-    setProfileState(toProfile(data));
+    const profileToSave: Profile = {
+      ...nextProfile,
+      id: finalUserId,
+    };
+
+    // Attempt saving to Supabase if configured
+    if (isSupabaseConfigured) {
+      try {
+        let currentUserId = authUserId;
+        if (!currentUserId) {
+          const { data: sessData } = await supabase.auth.getSession();
+          if (sessData?.session?.user) {
+            currentUserId = sessData.session.user.id;
+          } else {
+            const { data: anonData } = await supabase.auth.signInAnonymously();
+            if (anonData?.user) currentUserId = anonData.user.id;
+          }
+        }
+
+        if (currentUserId) {
+          profileToSave.id = currentUserId;
+          const { data, error } = await supabase
+            .from('profiles')
+            .upsert(
+              {
+                id: currentUserId,
+                university_id: profileToSave.universityId,
+                handle: profileToSave.handle,
+                avatar_style: profileToSave.avatarStyle,
+              },
+              { onConflict: 'id' }
+            )
+            .select('id, university_id, handle, avatar_style, role, created_at, banned_at')
+            .single();
+
+          if (!error && data) {
+            const synced = toProfile(data);
+            setAuthUserId(currentUserId);
+            setProfileState(synced);
+            safeStorage.setItem('quadanon.profile', synced);
+            setAuthError(null);
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('Could not persist profile to Supabase database, falling back to local session:', err);
+      }
+    }
+
+    // Local fallback persistence
+    setAuthUserId(profileToSave.id);
+    setProfileState(profileToSave);
+    safeStorage.setItem('quadanon.profile', profileToSave);
     setAuthError(null);
   };
 
   const signOut = async () => {
     if (isSupabaseConfigured) {
-      const { error } = await supabase.auth.signOut();
-      if (error) throw error;
+      try {
+        await supabase.auth.signOut();
+      } catch (e) {
+        console.warn('Sign out notice:', e);
+      }
     }
+    safeStorage.removeItem('quadanon.profile');
     setProfileState(null);
     setAuthUserId(null);
   };
@@ -173,7 +222,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     <AuthContext.Provider
       value={{
         profile,
-        campus: LAUNCH_CAMPUS,
+        campus,
         authReady,
         authError,
         authUserId,

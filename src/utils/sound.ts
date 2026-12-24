@@ -1,7 +1,63 @@
-// Subtle Web Audio API tactile & whisper sound synthesizer
+import { useEffect, useState } from 'react';
+import { safeStorage } from '../lib/storage';
+
+const SOUND_STORAGE_KEY = 'quadanon.soundEnabled';
+const SOUND_EVENT = 'quadanon:sound-change';
+
+// Subtle Web Audio API quiet tactile, whisper & DM sound synthesizer
 let audioCtx: AudioContext | null = null;
 let lastPlayedAt = 0;
 let lastReactionPlayedAt = 0;
+
+export function isSoundEnabled(): boolean {
+  return safeStorage.getItem<boolean>(SOUND_STORAGE_KEY, true);
+}
+
+export function setSoundEnabled(enabled: boolean): void {
+  safeStorage.setItem(SOUND_STORAGE_KEY, enabled);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SOUND_EVENT, { detail: enabled }));
+  }
+}
+
+export function toggleSoundEnabled(): boolean {
+  const next = !isSoundEnabled();
+  setSoundEnabled(next);
+  if (next) {
+    playHapticSound('click', true);
+  }
+  return next;
+}
+
+export function useSoundSettings() {
+  const [enabled, setEnabledState] = useState<boolean>(() => isSoundEnabled());
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const custom = event as CustomEvent<boolean>;
+      if (typeof custom.detail === 'boolean') {
+        setEnabledState(custom.detail);
+      } else {
+        setEnabledState(isSoundEnabled());
+      }
+    };
+    window.addEventListener(SOUND_EVENT, handler);
+    return () => window.removeEventListener(SOUND_EVENT, handler);
+  }, []);
+
+  const toggle = () => {
+    const next = toggleSoundEnabled();
+    setEnabledState(next);
+    return next;
+  };
+
+  const setEnabled = (value: boolean) => {
+    setSoundEnabled(value);
+    setEnabledState(value);
+  };
+
+  return { soundEnabled: enabled, toggleSound: toggle, setSoundEnabled: setEnabled };
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -14,17 +70,29 @@ function getAudioContext(): AudioContext | null {
     }
   }
   if (audioCtx && audioCtx.state === 'suspended') {
-    audioCtx.resume();
+    audioCtx.resume().catch(() => {});
   }
   return audioCtx;
 }
 
-export type SoundType = 'click' | 'pop' | 'snap' | 'send' | 'vote' | 'badge' | 'whisper';
+export type SoundType =
+  | 'click'
+  | 'pop'
+  | 'snap'
+  | 'send'
+  | 'vote'
+  | 'badge'
+  | 'whisper'
+  | 'dm'
+  | 'spark'
+  | 'throw';
 
-export function playHapticSound(type: SoundType) {
+export function playHapticSound(type: SoundType, force = false) {
+  if (!force && !isSoundEnabled()) return;
+
   const nowMs = Date.now();
-  if (nowMs - lastPlayedAt < 250) return;
-  if (type === 'vote' && nowMs - lastReactionPlayedAt < 1000) return;
+  if (nowMs - lastPlayedAt < 180) return;
+  if (type === 'vote' && nowMs - lastReactionPlayedAt < 350) return;
 
   try {
     const ctx = getAudioContext();
@@ -34,9 +102,9 @@ export function playHapticSound(type: SoundType) {
 
     const now = ctx.currentTime;
 
-    // Custom atmospheric whisper/hissing breath sound
-    if (type === 'whisper') {
-      const duration = 0.35; // 350ms
+    // Quiet, airy whisper breath when sending a Whisper
+    if (type === 'whisper' || type === 'throw') {
+      const duration = type === 'throw' ? 0.28 : 0.34;
       const bufferSize = Math.floor(ctx.sampleRate * duration);
       const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const output = buffer.getChannelData(0);
@@ -44,25 +112,47 @@ export function playHapticSound(type: SoundType) {
         output[i] = Math.random() * 2 - 1;
       }
 
-      const whiteNoise = ctx.createBufferSource();
-      whiteNoise.buffer = buffer;
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
 
       const bandpass = ctx.createBiquadFilter();
       bandpass.type = 'bandpass';
-      bandpass.frequency.setValueAtTime(3200, now);
-      bandpass.Q.setValueAtTime(1.8, now);
+      bandpass.frequency.setValueAtTime(type === 'throw' ? 1800 : 2800, now);
+      if (type === 'throw') {
+        bandpass.frequency.exponentialRampToValueAtTime(4200, now + duration);
+      }
+      bandpass.Q.setValueAtTime(2.0, now);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.08, now + 0.04);
+      gain.gain.setValueAtTime(0.0005, now);
+      gain.gain.linearRampToValueAtTime(0.042, now + 0.045);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
-      whiteNoise.connect(bandpass);
+      noise.connect(bandpass);
       bandpass.connect(gain);
       gain.connect(ctx.destination);
 
-      whiteNoise.start(now);
-      whiteNoise.stop(now + duration);
+      noise.start(now);
+      noise.stop(now + duration);
+      return;
+    }
+
+    // Soft quiet double-note chime for mutual proximity spark
+    if (type === 'spark') {
+      [523.25, 659.25, 783.99].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        const start = now + idx * 0.085;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.0005, start);
+        gain.gain.linearRampToValueAtTime(0.038, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.3);
+      });
       return;
     }
 
@@ -71,51 +161,61 @@ export function playHapticSound(type: SoundType) {
     osc.connect(gain);
     gain.connect(ctx.destination);
 
-    if (type === 'click') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(440, now);
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.04);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    if (type === 'dm') {
+      // Very quiet, warm droplet blip for Shadow DMs
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(480, now);
+      osc.frequency.exponentialRampToValueAtTime(760, now + 0.09);
+      gain.gain.setValueAtTime(0.0005, now);
+      gain.gain.linearRampToValueAtTime(0.036, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
       osc.start(now);
-      osc.stop(now + 0.04);
+      osc.stop(now + 0.15);
+    } else if (type === 'click') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(460, now);
+      osc.frequency.exponentialRampToValueAtTime(740, now + 0.035);
+      gain.gain.setValueAtTime(0.028, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.04);
+      osc.start(now);
+      osc.stop(now + 0.045);
     } else if (type === 'pop') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(320, now);
-      osc.frequency.exponentialRampToValueAtTime(620, now + 0.08);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(600, now + 0.07);
+      gain.gain.setValueAtTime(0.035, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.08);
       osc.start(now);
-      osc.stop(now + 0.08);
+      osc.stop(now + 0.085);
     } else if (type === 'vote') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, now); // D5
-      osc.frequency.setValueAtTime(880, now + 0.05); // A5
-      gain.gain.setValueAtTime(0.07, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.frequency.setValueAtTime(587.33, now);
+      osc.frequency.setValueAtTime(880, now + 0.045);
+      gain.gain.setValueAtTime(0.032, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.11);
       osc.start(now);
       osc.stop(now + 0.12);
     } else if (type === 'snap') {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(900, now);
-      osc.frequency.exponentialRampToValueAtTime(150, now + 0.06);
-      gain.gain.setValueAtTime(0.05, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(780, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.055);
+      gain.gain.setValueAtTime(0.026, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.06);
       osc.start(now);
-      osc.stop(now + 0.06);
+      osc.stop(now + 0.065);
     } else if (type === 'send') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(1040, now + 0.1);
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.frequency.setValueAtTime(500, now);
+      osc.frequency.exponentialRampToValueAtTime(920, now + 0.09);
+      gain.gain.setValueAtTime(0.038, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.11);
       osc.start(now);
       osc.stop(now + 0.12);
     } else if (type === 'badge') {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(783.99, now);
-      gain.gain.setValueAtTime(0.05, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      gain.gain.setValueAtTime(0.03, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.14);
       osc.start(now);
       osc.stop(now + 0.15);
     }

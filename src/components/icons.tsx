@@ -17,8 +17,8 @@ const commonSvg = {
 export const AppIcon: React.FC<IconProps> = ({ className = '', size = 24 }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true" {...commonSvg}>
     <path d="M4 6c4-2 12-2 16 0v6c0 4-4 7-8 8-4-1-8-4-8-8z" fill="currentColor" stroke="none" />
-    <circle cx={9} cy={11} r={1.6} fill="#0B0814" stroke="none" />
-    <circle cx={15} cy={11} r={1.6} fill="#0B0814" stroke="none" />
+    <circle cx={9} cy={11} r={1.6} fill="var(--bg)" stroke="none" />
+    <circle cx={15} cy={11} r={1.6} fill="var(--bg)" stroke="none" />
   </svg>
 );
 
@@ -34,8 +34,8 @@ export const QuadIcon: React.FC<IconProps> = ({ className = '', size = 22 }) => 
   <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true" {...commonSvg}>
     <path d="M4 6c4-2 12-2 16 0v6c0 4-4 7-8 8-4-1-8-4-8-8z" fill="currentColor" stroke="none" />
     <path d="M8 10.2l2.2 1M16 10.2l-2.2 1M9.5 15c1.6 1.2 3.4 1.2 5 0" />
-    <circle cx={9} cy={11} r={1.6} fill="#0B0814" stroke="none" />
-    <circle cx={15} cy={11} r={1.6} fill="#0B0814" stroke="none" />
+    <circle cx={9} cy={11} r={1.6} fill="var(--bg)" stroke="none" />
+    <circle cx={15} cy={11} r={1.6} fill="var(--bg)" stroke="none" />
   </svg>
 );
 

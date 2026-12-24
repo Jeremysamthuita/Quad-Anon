@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import { Post, ReactionType, Poll } from '../../types';
 import { useAuth } from '../auth/AuthContext';
 import { EmptyState } from '../../components/EmptyState';
 import { Modal } from '../../components/Modal';
+import { ReactionBar } from '../../components/ReactionBar';
+import { StreakBadge } from '../../components/StreakBadge';
+import { IconTooltip } from '../../components/IconTooltip';
+import { useStreak } from '../../hooks/useStreak';
 import { formatRelativeTime, formatExpiresIn, generateId } from '../../lib/utils';
 import { playHapticSound } from '../../utils/sound';
 import {
@@ -11,28 +16,13 @@ import {
   BarChart2,
   FileText,
   Clock,
-  Flame,
-  Skull,
-  GraduationCap,
-  Sparkles,
   CheckCircle2,
+  Send,
 } from 'lucide-react';
-
-const REACTION_CONFIG: {
-  type: ReactionType;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  color: string;
-}[] = [
-  { type: 'fire', label: 'Fire', icon: Flame, color: 'text-peach' },
-  { type: 'skull', label: 'Skull', icon: Skull, color: 'text-text-secondary' },
-  { type: 'cap', label: 'Cap', icon: GraduationCap, color: 'text-mint' },
-  { type: 'clown', label: 'Clown', icon: Sparkles, color: 'text-lemon' },
-  { type: 'fax', label: 'Spitting Fax', icon: Sparkles, color: 'text-lavender' },
-];
 
 export const QuadFeed: React.FC = () => {
   const { profile, campus } = useAuth();
+  const { recordAction } = useStreak();
   const [posts, setPosts] = useState<Post[]>([]);
   const [filterType, setFilterType] = useState<'all' | 'polls' | 'documents'>('all');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -55,6 +45,7 @@ export const QuadFeed: React.FC = () => {
 
   const handleToggleReaction = (postId: string, reactionType: ReactionType) => {
     playHapticSound('vote');
+    recordAction();
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id !== postId) return p;
@@ -83,17 +74,18 @@ export const QuadFeed: React.FC = () => {
   };
 
   const handleVotePoll = (postId: string, optionId: string) => {
+    playHapticSound('vote');
+    recordAction();
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id !== postId || !p.poll) return p;
-        if (p.poll.userVotedOptionId) return p; // Strictly one vote per poll
+        if (p.poll.userVotedOptionId) return p;
 
-        const updatedOptions = p.poll.options.map((opt) => {
-          if (opt.id === optionId) {
-            return { ...opt, votesCount: opt.votesCount + 1, hasVoted: true };
-          }
-          return opt;
-        });
+        const updatedOptions = p.poll.options.map((opt) =>
+          opt.id === optionId
+            ? { ...opt, votesCount: opt.votesCount + 1, hasVoted: true }
+            : opt
+        );
 
         return {
           ...p,
@@ -113,6 +105,7 @@ export const QuadFeed: React.FC = () => {
     if (!postContent.trim() && postType === 'text') return;
 
     playHapticSound('send');
+    recordAction();
 
     const durationMs = {
       '1h': 60 * 60 * 1000,
@@ -169,212 +162,235 @@ export const QuadFeed: React.FC = () => {
     if (!commentInput.trim()) return;
 
     playHapticSound('send');
+    recordAction();
     setPosts((prev) =>
-      prev.map((p) => {
-        if (p.id !== postId) return p;
-        return {
-          ...p,
-          commentsCount: p.commentsCount + 1,
-        };
-      })
+      prev.map((p) => (p.id === postId ? { ...p, commentsCount: p.commentsCount + 1 } : p))
     );
     setCommentInput('');
     setActiveCommentsPostId(null);
   };
 
   return (
-    <div className="space-y-6 max-w-2xl mx-auto">
+    <div className="mx-auto max-w-2xl space-y-5">
       {/* Top Controls */}
-      <div className="p-4 rounded-3xl water-glass-card border border-border-glass flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="flex flex-col items-stretch justify-between gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm sm:flex-row sm:items-center"
+      >
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-bubblegum/15 text-bubblegum flex items-center justify-center shrink-0">
-            <MessageSquare className="w-5 h-5" aria-hidden="true" />
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-blue)] text-white shadow-sm">
+            <MessageSquare className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-base font-bold font-mono text-text-primary">The Quad Feed</h1>
-            <p className="text-xs text-text-secondary font-mono">
-              Open discussions, polls, and student documents · {campus.shortCode}
+            <h1 className="font-mono text-base font-extrabold text-[var(--text)]">The Quad Feed</h1>
+            <p className="font-mono text-xs text-[var(--muted)]">
+              Discussions, polls & documents · {campus.shortCode}
             </p>
           </div>
         </div>
 
-        <button
-          onClick={() => setIsCreateOpen(true)}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-bubblegum text-neutral-900 font-mono text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all min-h-[44px]"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          <span>Post to Quad</span>
-        </button>
-      </div>
+        <IconTooltip label="New Quad Post" description="Start a discussion, poll, or share notes">
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.94 }}
+            onClick={() => {
+              playHapticSound('click');
+              setIsCreateOpen(true);
+            }}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent-blue)] px-5 py-2 font-mono text-xs font-extrabold text-white shadow-md sm:w-auto"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Post to Quad</span>
+          </motion.button>
+        </IconTooltip>
+      </motion.div>
 
-      {/* Filter Tabs */}
+      {/* Streak Banner */}
+      <StreakBadge variant="card" />
+
+      {/* Animated Filter Tabs */}
       <div
         role="tablist"
         aria-label="Filter Quad posts"
-        className="flex items-center gap-2 p-1 rounded-2xl bg-surface border border-border-glass max-w-fit"
+        className="inline-flex items-center gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-sm"
       >
-        {(['all', 'polls', 'documents'] as const).map((ft) => (
-          <button
-            key={ft}
-            role="tab"
-            aria-selected={filterType === ft}
-            onClick={() => {
-              setFilterType(ft);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-mono capitalize transition-all min-h-[36px] ${
-              filterType === ft
-                ? 'bg-bubblegum text-neutral-900 font-bold shadow-sm'
-                : 'text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            {ft === 'all' ? 'All Posts' : ft}
-          </button>
-        ))}
+        {([
+          { id: 'all', label: 'All Posts' },
+          { id: 'polls', label: 'Polls' },
+          { id: 'documents', label: 'Documents' },
+        ] as const).map((ft) => {
+          const active = filterType === ft.id;
+          return (
+            <button
+              key={ft.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                playHapticSound('click');
+                setFilterType(ft.id);
+              }}
+              className={`relative min-h-[38px] rounded-xl px-4 py-1.5 font-mono text-xs font-bold transition-colors ${
+                active ? 'text-white' : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="quad-filter-pill"
+                  transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                  className="absolute inset-0 rounded-xl bg-[var(--accent-blue)]"
+                />
+              )}
+              <span className="relative z-10">{ft.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Posts list or empty state */}
       {filteredPosts.length === 0 ? (
-        <EmptyState
-          icon={<MessageSquare className="w-6 h-6" aria-hidden="true" />}
-          title="The Quad is quiet"
-          description="No posts yet on your campus feed. Broadcast the first discussion, question, poll, or study document."
-          actionLabel="Start a Discussion"
-          onAction={() => setIsCreateOpen(true)}
-        />
+        <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}>
+          <EmptyState
+            icon={<MessageSquare className="h-6 w-6 text-[var(--accent-blue)]" aria-hidden="true" />}
+            title="The Quad is quiet"
+            description="No posts yet on your campus feed. Broadcast the first discussion, question, poll, or study document."
+            actionLabel="Start a Discussion"
+            onAction={() => setIsCreateOpen(true)}
+          />
+        </motion.div>
       ) : (
         <div className="space-y-4">
-          {filteredPosts.map((post) => (
-            <article
-              key={post.id}
-              className="p-5 rounded-3xl water-glass-card border border-border-glass space-y-3 shadow-md"
-            >
-              {/* Header */}
-              <div className="flex items-center justify-between text-xs font-mono">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-text-primary">@{post.authorHandle}</span>
-                  <span className="text-text-muted">·</span>
-                  <span className="text-text-secondary">{formatRelativeTime(post.createdAt)}</span>
-                </div>
-                <div className="flex items-center gap-1 text-peach text-[11px]">
-                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{formatExpiresIn(post.expiresAt)}</span>
-                </div>
-              </div>
-
-              {/* Text content */}
-              <p className="text-sm text-text-primary leading-relaxed whitespace-pre-wrap">
-                {post.contentText}
-              </p>
-
-              {/* Document attachment if present */}
-              {post.fileName && (
-                <div className="p-3 rounded-2xl bg-surface border border-border-glass flex items-center justify-between text-xs font-mono">
-                  <div className="flex items-center gap-2.5">
-                    <FileText className="w-4 h-4 text-mint" aria-hidden="true" />
-                    <span className="text-text-primary font-bold">{post.fileName}</span>
+          <AnimatePresence initial={false}>
+            {filteredPosts.map((post) => (
+              <motion.article
+                layout
+                key={post.id}
+                initial={{ opacity: 0, y: 20, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -16, scale: 0.96 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                whileHover={{ y: -2 }}
+                className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-md sm:p-5"
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between font-mono text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="truncate font-bold text-[var(--text)]">@{post.authorHandle}</span>
+                    <span className="text-[var(--text-subtle)]">·</span>
+                    <span className="shrink-0 text-[var(--muted)]">
+                      {formatRelativeTime(post.createdAt)}
+                    </span>
                   </div>
-                  <span className="text-[10px] text-text-muted">Attachment</span>
-                </div>
-              )}
-
-              {/* Poll if present */}
-              {post.poll && (
-                <div className="p-4 rounded-2xl bg-surface border border-border-glass space-y-2.5">
-                  <div className="text-xs font-bold font-mono text-text-primary flex items-center gap-1.5">
-                    <BarChart2 className="w-3.5 h-3.5 text-bubblegum" aria-hidden="true" />
-                    <span>{post.poll.question}</span>
+                  <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent-amber)]/15 px-2.5 py-0.5 text-[11px] font-bold text-[var(--accent-amber)]">
+                    <Clock className="h-3 w-3" aria-hidden="true" />
+                    <span>{formatExpiresIn(post.expiresAt)}</span>
                   </div>
-                  <div className="space-y-1.5">
-                    {post.poll.options.map((opt) => {
-                      const pct =
-                        post.poll!.totalVotes > 0
-                          ? Math.round((opt.votesCount / post.poll!.totalVotes) * 100)
-                          : 0;
-                      const hasVotedThis = post.poll!.userVotedOptionId === opt.id;
-                      const hasVotedAny = !!post.poll!.userVotedOptionId;
+                </div>
 
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          disabled={hasVotedAny}
-                          onClick={() => handleVotePoll(post.id, opt.id)}
-                          className={`w-full p-2.5 rounded-xl border text-xs font-mono text-left relative overflow-hidden transition-all min-h-[44px] flex items-center justify-between ${
-                            hasVotedThis
-                              ? 'border-bubblegum bg-bubblegum/15 font-bold'
-                              : 'border-border-glass hover:border-text-muted'
-                          }`}
-                        >
-                          {/* Vote progress fill */}
-                          {hasVotedAny && (
-                            <div
-                              className="absolute inset-y-0 left-0 bg-bubblegum/20 transition-all duration-300"
-                              style={{ width: `${pct}%` }}
-                            />
-                          )}
-                          <span className="relative z-10 flex items-center gap-1.5">
-                            {hasVotedThis && (
-                              <CheckCircle2
-                                className="w-3.5 h-3.5 text-bubblegum"
-                                aria-hidden="true"
+                {/* Text content */}
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text)]">
+                  {post.contentText}
+                </p>
+
+                {/* Document attachment */}
+                {post.fileName && (
+                  <div className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-3 font-mono text-xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <FileText className="h-4 w-4 shrink-0 text-[var(--accent-emerald)]" aria-hidden="true" />
+                      <span className="truncate font-bold text-[var(--text)]">{post.fileName}</span>
+                    </div>
+                    <span className="shrink-0 rounded-md bg-[var(--accent-emerald)] px-2 py-0.5 text-[10px] font-bold text-white">
+                      DOC
+                    </span>
+                  </div>
+                )}
+
+                {/* Animated Poll */}
+                {post.poll && (
+                  <div className="space-y-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4">
+                    <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-[var(--text)]">
+                      <BarChart2 className="h-3.5 w-3.5 text-[var(--accent-blue)]" aria-hidden="true" />
+                      <span>{post.poll.question}</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {post.poll.options.map((opt) => {
+                        const pct =
+                          post.poll!.totalVotes > 0
+                            ? Math.round((opt.votesCount / post.poll!.totalVotes) * 100)
+                            : 0;
+                        const hasVotedThis = post.poll!.userVotedOptionId === opt.id;
+                        const hasVotedAny = !!post.poll!.userVotedOptionId;
+
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={hasVotedAny}
+                            onClick={() => handleVotePoll(post.id, opt.id)}
+                            className={`relative flex min-h-[44px] w-full items-center justify-between overflow-hidden rounded-xl border p-2.5 text-left font-mono text-xs transition-colors ${
+                              hasVotedThis
+                                ? 'border-[var(--accent-blue)] bg-[var(--surface)] font-bold text-[var(--text)]'
+                                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent-blue)]'
+                            }`}
+                          >
+                            {hasVotedAny && (
+                              <motion.div
+                                initial={{ width: 0 }}
+                                animate={{ width: `${pct}%` }}
+                                transition={{ type: 'spring', stiffness: 180, damping: 24 }}
+                                className="absolute inset-y-0 left-0 bg-[var(--accent-blue)]/20"
                               />
                             )}
-                            <span>{opt.label}</span>
-                          </span>
-                          {hasVotedAny && (
-                            <span className="relative z-10 font-bold text-text-secondary">
-                              {pct}%
+                            <span className="relative z-10 flex items-center gap-1.5">
+                              {hasVotedThis && (
+                                <CheckCircle2
+                                  className="h-3.5 w-3.5 text-[var(--accent-blue)]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{opt.label}</span>
                             </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                            {hasVotedAny && (
+                              <span className="relative z-10 font-bold text-[var(--accent-blue)]">
+                                {pct}%
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="text-right font-mono text-[10px] text-[var(--muted)]">
+                      {post.poll.totalVotes} {post.poll.totalVotes === 1 ? 'vote' : 'votes'} · One vote per student
+                    </div>
                   </div>
-                  <div className="text-[10px] font-mono text-text-muted text-right">
-                    {post.poll.totalVotes} {post.poll.totalVotes === 1 ? 'vote' : 'votes'} · One
-                    vote per student
-                  </div>
+                )}
+
+                {/* Reactions & Replies */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+                  <ReactionBar
+                    reactions={post.reactions}
+                    userReaction={post.userReaction}
+                    onToggle={(type) => handleToggleReaction(post.id, type)}
+                  />
+
+                  <IconTooltip label="Comments" description="Reply to this campus thread" position="top">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.9 }}
+                      onClick={() => setActiveCommentsPostId(post.id)}
+                      aria-label={`View ${post.commentsCount} comments`}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-xs font-semibold text-[var(--muted)] hover:border-[var(--accent-blue)] hover:text-[var(--text)]"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5 text-[var(--accent-blue)]" aria-hidden="true" />
+                      <span>{post.commentsCount}</span>
+                    </motion.button>
+                  </IconTooltip>
                 </div>
-              )}
-
-              {/* Reactions Bar */}
-              <div className="pt-3 border-t border-border-glass flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {REACTION_CONFIG.map(({ type, label, icon: Icon, color }) => {
-                    const isSelected = post.userReaction === type;
-                    const count = post.reactions[type] || 0;
-
-                    return (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => handleToggleReaction(post.id, type)}
-                        aria-label={`${label} reaction (${count})`}
-                        aria-pressed={isSelected}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-mono min-h-[44px] transition-all ${
-                          isSelected
-                            ? 'bg-white/20 border border-white/40 font-bold scale-105'
-                            : 'bg-surface border border-border-glass text-text-secondary hover:text-text-primary'
-                        }`}
-                      >
-                        <Icon className={`w-3.5 h-3.5 ${color}`} aria-hidden="true" />
-                        <span>{count}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  onClick={() => setActiveCommentsPostId(post.id)}
-                  aria-label={`View ${post.commentsCount} comments`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border-glass text-xs font-mono text-text-secondary hover:text-text-primary min-h-[44px]"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 text-bubblegum" aria-hidden="true" />
-                  <span>{post.commentsCount}</span>
-                </button>
-              </div>
-            </article>
-          ))}
+              </motion.article>
+            ))}
+          </AnimatePresence>
         </div>
       )}
 
@@ -383,7 +399,7 @@ export const QuadFeed: React.FC = () => {
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
         title="Post to The Quad"
-        description="Share a discussion, document, or poll to your verified campus community."
+        description="Share a discussion, document, or poll to your campus community."
       >
         <form onSubmit={handleCreatePost} className="space-y-4">
           <div className="flex items-center gap-2">
@@ -392,10 +408,10 @@ export const QuadFeed: React.FC = () => {
                 key={t}
                 type="button"
                 onClick={() => setPostType(t)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-mono capitalize border min-h-[36px] ${
+                className={`min-h-[38px] rounded-xl border px-3.5 py-1.5 font-mono text-xs font-bold capitalize transition-colors ${
                   postType === t
-                    ? 'bg-bubblegum text-neutral-900 border-bubblegum font-bold'
-                    : 'bg-canvas border-border-glass text-text-secondary'
+                    ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)] text-white'
+                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)]'
                 }`}
               >
                 {t}
@@ -404,22 +420,22 @@ export const QuadFeed: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-mono font-bold text-text-primary mb-1">
-              {postType === 'poll' ? 'Discussion Context / Description' : 'Post Content'}
+            <label className="mb-1 block font-mono text-xs font-bold text-[var(--text)]">
+              {postType === 'poll' ? 'Discussion Context' : 'Post Content'}
             </label>
             <textarea
               rows={3}
               value={postContent}
               onChange={(e) => setPostContent(e.target.value)}
               placeholder="What would you like to discuss with fellow students?"
-              className="w-full p-3 rounded-2xl bg-canvas border border-border-glass text-text-primary text-xs font-mono outline-none focus:border-bubblegum"
+              className="w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-blue)]"
               required={postType === 'text'}
             />
           </div>
 
           {postType === 'poll' && (
-            <div className="space-y-2 p-3 rounded-2xl bg-canvas border border-border-glass">
-              <label className="block text-xs font-mono font-bold text-text-primary">
+            <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-3">
+              <label className="block font-mono text-xs font-bold text-[var(--text)]">
                 Poll Question
               </label>
               <input
@@ -427,12 +443,9 @@ export const QuadFeed: React.FC = () => {
                 value={pollQuestion}
                 onChange={(e) => setPollQuestion(e.target.value)}
                 placeholder="e.g. Should the library open 24/7 during midterms?"
-                className="w-full p-2.5 rounded-xl bg-surface border border-border-glass text-text-primary text-xs font-mono outline-none focus:border-bubblegum"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-blue)]"
                 required
               />
-              <label className="block text-[11px] font-mono text-text-secondary pt-1">
-                Poll Options (min 2)
-              </label>
               {pollOptions.map((opt, idx) => (
                 <input
                   key={idx}
@@ -444,14 +457,14 @@ export const QuadFeed: React.FC = () => {
                     setPollOptions(next);
                   }}
                   placeholder={`Option ${idx + 1}`}
-                  className="w-full p-2 rounded-xl bg-surface border border-border-glass text-text-primary text-xs font-mono outline-none focus:border-bubblegum"
+                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-blue)]"
                 />
               ))}
               {pollOptions.length < 4 && (
                 <button
                   type="button"
                   onClick={() => setPollOptions([...pollOptions, ''])}
-                  className="text-xs font-mono text-bubblegum hover:underline"
+                  className="font-mono text-xs font-bold text-[var(--accent-blue)] hover:underline"
                 >
                   + Add option
                 </button>
@@ -460,8 +473,8 @@ export const QuadFeed: React.FC = () => {
           )}
 
           {postType === 'document' && (
-            <div className="p-3 rounded-2xl bg-canvas border border-border-glass space-y-2">
-              <label className="block text-xs font-mono font-bold text-text-primary">
+            <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-3">
+              <label className="block font-mono text-xs font-bold text-[var(--text)]">
                 Document File Name
               </label>
               <input
@@ -469,20 +482,17 @@ export const QuadFeed: React.FC = () => {
                 value={documentName}
                 onChange={(e) => setDocumentName(e.target.value)}
                 placeholder="e.g. COMP310_Midterm_Study_Guide.pdf"
-                className="w-full p-2.5 rounded-xl bg-surface border border-border-glass text-text-primary text-xs font-mono outline-none focus:border-bubblegum"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-blue)]"
                 required
               />
-              <p className="text-[11px] text-text-muted font-mono">
-                Only educational documents, lecture notes, and non-confidential materials allowed.
-              </p>
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-mono font-bold text-text-primary mb-1">
+            <label className="mb-1 block font-mono text-xs font-bold text-[var(--text)]">
               Expiration Lifespan
             </label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {[
                 { id: '1h', label: '1 Hour' },
                 { id: '24h', label: '24 Hours' },
@@ -493,10 +503,10 @@ export const QuadFeed: React.FC = () => {
                   key={dur.id}
                   type="button"
                   onClick={() => setSelectedDuration(dur.id as '1h' | '24h' | '3d' | '1w')}
-                  className={`p-2 rounded-xl text-xs font-mono border min-h-[44px] transition-all ${
+                  className={`min-h-[44px] rounded-xl border p-2 font-mono text-xs font-bold transition-colors ${
                     selectedDuration === dur.id
-                      ? 'bg-bubblegum text-neutral-900 border-bubblegum font-bold'
-                      : 'bg-canvas border-border-glass text-text-secondary'
+                      ? 'border-[var(--accent-blue)] bg-[var(--accent-blue)] text-white'
+                      : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)]'
                   }`}
                 >
                   {dur.label}
@@ -505,19 +515,19 @@ export const QuadFeed: React.FC = () => {
             </div>
           </div>
 
-          <div className="pt-2 flex justify-end gap-2">
+          <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={() => setIsCreateOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs font-mono text-text-secondary hover:text-text-primary min-h-[44px]"
+              className="min-h-[44px] rounded-xl px-4 py-2 font-mono text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)]"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-full bg-bubblegum text-neutral-900 font-mono text-xs font-bold min-h-[44px]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--accent-blue)] px-5 py-2 font-mono text-xs font-extrabold text-white"
             >
-              Publish to Quad
+              <Send size={14} /> Publish
             </button>
           </div>
         </form>
@@ -539,13 +549,13 @@ export const QuadFeed: React.FC = () => {
             value={commentInput}
             onChange={(e) => setCommentInput(e.target.value)}
             placeholder="Reply to this thread..."
-            className="w-full p-3 rounded-xl bg-canvas border border-border-glass text-text-primary text-xs font-mono outline-none focus:border-bubblegum"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-blue)]"
           />
           <div className="flex justify-end gap-2">
             <button
               type="submit"
               disabled={!commentInput.trim()}
-              className="px-4 py-2 rounded-full bg-bubblegum text-neutral-900 font-mono text-xs font-bold disabled:opacity-40 min-h-[44px]"
+              className="min-h-[44px] rounded-full bg-[var(--accent-blue)] px-5 py-2 font-mono text-xs font-extrabold text-white disabled:opacity-40"
             >
               Reply
             </button>

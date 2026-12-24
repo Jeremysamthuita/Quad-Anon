@@ -11,18 +11,7 @@ export const AdminDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'reports' | 'takedowns' | 'audit'>('reports');
   const [reports, setReports] = useState<ContentReport[]>([]);
   const [takedowns, setTakedowns] = useState<TakedownRequest[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([
-    {
-      id: generateId(),
-      actorId: profile?.id || 'admin',
-      actorHandle: profile?.handle || 'Admin',
-      action: 'ADMIN_SESSION_INITIALIZED',
-      targetType: 'system',
-      targetId: campus.id,
-      details: `Moderation console initialized for ${campus.name}`,
-      createdAt: new Date().toISOString(),
-    },
-  ]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   // Confirmation modal state
   const [confirmAction, setConfirmAction] = useState<{
@@ -112,8 +101,8 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
 
-        <div className="text-xs font-mono text-mint px-3 py-1 rounded-full bg-mint/15 border border-mint/30">
-          Enforced via RLS
+        <div className="text-xs font-mono text-peach px-3 py-1 rounded-full border border-peach">
+          Preview: not connected
         </div>
       </div>
 
@@ -159,7 +148,7 @@ export const AdminDashboard: React.FC = () => {
               : 'text-text-secondary hover:text-text-primary'
           }`}
         >
-          Immutable Audit Log ({auditLogs.length})
+          Audit Log ({auditLogs.length})
         </button>
       </div>
 
@@ -181,7 +170,7 @@ export const AdminDashboard: React.FC = () => {
                     Flagged: {rep.targetType} ({rep.targetId})
                   </div>
                   <div className="text-text-secondary mt-0.5">{rep.reason}</div>
-                  <div className="text-[10px] text-text-muted mt-1">
+                  <div className="text-xs text-text-muted mt-1">
                     {formatRelativeTime(rep.createdAt)}
                   </div>
                 </div>
@@ -234,7 +223,7 @@ export const AdminDashboard: React.FC = () => {
                 <div>
                   <div className="font-bold text-danger">Takedown Request: {td.resourceId}</div>
                   <div className="text-text-secondary mt-0.5">{td.reason}</div>
-                  <div className="text-[10px] text-text-muted mt-1">
+                  <div className="text-xs text-text-muted mt-1">
                     Claimant: {td.claimantEmail}
                   </div>
                 </div>
@@ -263,7 +252,7 @@ export const AdminDashboard: React.FC = () => {
       {activeTab === 'audit' && (
         <div className="p-4 rounded-3xl water-glass-card border border-border-glass space-y-2">
           <div className="text-xs font-mono text-text-muted mb-2">
-            Server-persisted audit trail for transparency and compliance.
+            Actions from this session only. They are not saved yet.
           </div>
           <div className="space-y-2">
             {auditLogs.map((log) => (
@@ -275,7 +264,7 @@ export const AdminDashboard: React.FC = () => {
                   <span className="font-bold text-mint">{log.action}</span>
                   <span className="text-text-secondary ml-2">{log.details}</span>
                 </div>
-                <span className="text-[10px] text-text-muted shrink-0 ml-3">
+                <span className="text-xs text-text-muted shrink-0 ml-3">
                   {formatRelativeTime(log.createdAt)}
                 </span>
               </div>
@@ -289,7 +278,7 @@ export const AdminDashboard: React.FC = () => {
         isOpen={!!confirmAction}
         onClose={() => setConfirmAction(null)}
         title="Confirm Moderator Action"
-        description="This action will be logged in the immutable audit trail."
+        description="Preview only: this change is not saved to the database."
       >
         <div className="space-y-4">
           <p className="text-sm font-mono text-text-primary">{confirmAction?.description}</p>

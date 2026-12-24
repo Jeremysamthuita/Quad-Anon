@@ -1,36 +1,30 @@
 import React, { useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import { WhisperReel, ReactionType } from '../../types';
 import { useAuth } from '../auth/AuthContext';
 import { EmptyState } from '../../components/EmptyState';
 import { Modal } from '../../components/Modal';
+import { ReactionBar } from '../../components/ReactionBar';
+import { StreakBadge } from '../../components/StreakBadge';
+import { IconTooltip } from '../../components/IconTooltip';
+import { useStreak } from '../../hooks/useStreak';
+import { useShakeGesture } from '../../hooks/useShakeGesture';
 import { formatRelativeTime, formatExpiresIn, generateId } from '../../lib/utils';
 import { playHapticSound } from '../../utils/sound';
 import {
   Film,
   Plus,
-  Flame,
-  Skull,
-  GraduationCap,
-  Sparkles,
   MessageCircle,
   Clock,
+  Send,
+  Smartphone,
+  Share2,
+  Check,
 } from 'lucide-react';
-
-const REACTION_CONFIG: {
-  type: ReactionType;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  color: string;
-}[] = [
-  { type: 'fire', label: 'Fire', icon: Flame, color: 'text-peach' },
-  { type: 'skull', label: 'Skull', icon: Skull, color: 'text-text-secondary' },
-  { type: 'cap', label: 'Cap', icon: GraduationCap, color: 'text-mint' },
-  { type: 'clown', label: 'Clown', icon: Sparkles, color: 'text-lemon' },
-  { type: 'fax', label: 'Spitting Fax', icon: Sparkles, color: 'text-lavender' },
-];
 
 export const WhispersFeed: React.FC = () => {
   const { profile, campus } = useAuth();
+  const { recordAction } = useStreak();
   const [whispers, setWhispers] = useState<WhisperReel[]>([]);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [caption, setCaption] = useState('');
@@ -38,10 +32,19 @@ export const WhispersFeed: React.FC = () => {
   const [selectedDuration, setSelectedDuration] = useState<'snap' | '1h' | '24h' | '1w'>('24h');
   const [activeCommentsWhisperId, setActiveCommentsWhisperId] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
+  const [isThrowing, setIsThrowing] = useState(false);
+  const [throwToast, setThrowToast] = useState<string | null>(null);
+  const [sharedId, setSharedId] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setThrowToast(msg);
+    window.setTimeout(() => setThrowToast(null), 2200);
+  };
 
   // Handle single reaction constraint per user
   const handleToggleReaction = (whisperId: string, reactionType: ReactionType) => {
     playHapticSound('vote');
+    recordAction();
     setWhispers((prev) =>
       prev.map((w) => {
         if (w.id !== whisperId) return w;
@@ -50,15 +53,12 @@ export const WhispersFeed: React.FC = () => {
         let nextUserReaction: ReactionType | null = null;
 
         if (current === reactionType) {
-          // Unselect
           nextReactions[reactionType] = Math.max(0, (nextReactions[reactionType] || 1) - 1);
           nextUserReaction = null;
         } else {
-          // Decrement previous if any
           if (current) {
             nextReactions[current] = Math.max(0, (nextReactions[current] || 1) - 1);
           }
-          // Increment new
           nextReactions[reactionType] = (nextReactions[reactionType] || 0) + 1;
           nextUserReaction = reactionType;
         }
@@ -72,11 +72,11 @@ export const WhispersFeed: React.FC = () => {
     );
   };
 
-  const handleCreateWhisper = (e: React.FormEvent) => {
-    e.preventDefault();
+  const publishWhisper = (viaThrow = false) => {
     if (!caption.trim()) return;
 
-    playHapticSound('whisper');
+    playHapticSound(viaThrow ? 'throw' : 'whisper');
+    recordAction();
 
     const durationMs = {
       snap: 60 * 1000,
@@ -110,160 +110,260 @@ export const WhispersFeed: React.FC = () => {
       viewsCount: 1,
     };
 
-    setWhispers([newWhisper, ...whispers]);
-    setCaption('');
-    setTagInput('');
-    setIsCreateOpen(false);
+    const finalize = () => {
+      setWhispers((prev) => [newWhisper, ...prev]);
+      setCaption('');
+      setTagInput('');
+      setIsThrowing(false);
+      setIsCreateOpen(false);
+      if (viaThrow) showToast('Whisper thrown to campus!');
+    };
+
+    if (viaThrow) {
+      setIsThrowing(true);
+      window.setTimeout(finalize, 380);
+    } else {
+      finalize();
+    }
   };
+
+  const handleCreateWhisper = (e: React.FormEvent) => {
+    e.preventDefault();
+    publishWhisper(false);
+  };
+
+  const handleShareWhisper = async (whisper: WhisperReel) => {
+    playHapticSound('whisper');
+    const text = `"${whisper.caption}" — @${whisper.authorHandle} on QuadAnon`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'QuadAnon Whisper', text });
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+      setSharedId(whisper.id);
+      window.setTimeout(() => setSharedId(null), 1800);
+      showToast('Whisper shared!');
+    } catch {
+      // User dismissed native share sheet
+    }
+  };
+
+  // Shake-to-throw: shares draft whisper if composer is open, otherwise shares top whisper
+  const { supported: shakeSupported, permissionState, requestPermission } = useShakeGesture({
+    enabled: true,
+    onShake: () => {
+      if (isCreateOpen && caption.trim()) {
+        publishWhisper(true);
+      } else if (whispers.length > 0) {
+        handleShareWhisper(whispers[0]);
+      }
+    },
+  });
 
   const handleAddComment = (whisperId: string, e: React.FormEvent) => {
     e.preventDefault();
     if (!commentText.trim()) return;
 
     playHapticSound('whisper');
+    recordAction();
     setWhispers((prev) =>
-      prev.map((w) => {
-        if (w.id !== whisperId) return w;
-        return {
-          ...w,
-          commentsCount: w.commentsCount + 1,
-        };
-      })
+      prev.map((w) =>
+        w.id === whisperId ? { ...w, commentsCount: w.commentsCount + 1 } : w
+      )
     );
     setCommentText('');
     setActiveCommentsWhisperId(null);
   };
 
   return (
-    <div className="space-y-6 max-w-2xl mx-auto">
+    <div className="mx-auto max-w-2xl space-y-5">
+      {/* Throw Toast */}
+      <AnimatePresence>
+        {throwToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -20, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -16, scale: 0.92 }}
+            className="fixed left-1/2 top-20 z-50 -translate-x-1/2 rounded-full bg-[var(--accent-coral)] px-5 py-2.5 font-mono text-xs font-extrabold text-white shadow-lg"
+          >
+            {throwToast}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Header bar */}
-      <div className="p-4 rounded-3xl water-glass-card border border-border-glass flex items-center justify-between shadow-sm">
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="flex flex-col gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+      >
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-peach/15 text-peach flex items-center justify-center">
-            <Film className="w-5 h-5" aria-hidden="true" />
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-coral)] text-white shadow-sm">
+            <Film className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-base font-bold font-mono text-text-primary">
-              Whispers Media Timeline
+            <h1 className="font-mono text-base font-extrabold text-[var(--text)]">
+              Whispers Timeline
             </h1>
-            <p className="text-xs text-text-secondary font-mono">
-              Short-lived media with captions · {campus.shortCode} Campus
+            <p className="font-mono text-xs text-[var(--muted)]">
+              Short-lived drops · Shake to throw · {campus.shortCode}
             </p>
           </div>
         </div>
 
-        <button
-          onClick={() => setIsCreateOpen(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-peach text-neutral-900 font-mono text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all min-h-[44px]"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          <span>New Whisper</span>
-        </button>
-      </div>
+        <div className="flex items-center gap-2">
+          {shakeSupported && permissionState === 'prompt' && (
+            <IconTooltip label="Enable Shake" description="Allow motion sensor to shake-to-throw whispers">
+              <button
+                type="button"
+                onClick={requestPermission}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-xs font-bold text-[var(--text)]"
+              >
+                <Smartphone size={14} className="text-[var(--accent-coral)]" />
+                <span className="hidden sm:inline">Motion</span>
+              </button>
+            </IconTooltip>
+          )}
+          <IconTooltip label="New Whisper" description="Post a timed campus moment">
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.94 }}
+              onClick={() => {
+                playHapticSound('click');
+                setIsCreateOpen(true);
+              }}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent-coral)] px-5 py-2 font-mono text-xs font-extrabold text-white shadow-md sm:w-auto"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>New Whisper</span>
+            </motion.button>
+          </IconTooltip>
+        </div>
+      </motion.div>
+
+      {/* Streak Banner */}
+      <StreakBadge variant="card" />
 
       {/* Feed list or empty state */}
       {whispers.length === 0 ? (
-        <EmptyState
-          icon={<Film className="w-6 h-6" aria-hidden="true" />}
-          title="No active whispers on campus"
-          description="Every whisper expires and deletes automatically after its timer. Post the first reel or photo to start the campus feed."
-          actionLabel="Drop a Whisper"
-          onAction={() => setIsCreateOpen(true)}
-        />
+        <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}>
+          <EmptyState
+            icon={<Film className="h-6 w-6 text-[var(--accent-coral)]" aria-hidden="true" />}
+            title="No active whispers on campus"
+            description="Every whisper expires automatically after its timer. Post the first moment — or shake your phone to throw it!"
+            actionLabel="Drop a Whisper"
+            onAction={() => setIsCreateOpen(true)}
+          />
+        </motion.div>
       ) : (
-        <div className="space-y-6">
-          {whispers.map((whisper) => (
-            <article
-              key={whisper.id}
-              className="rounded-3xl water-glass-card overflow-hidden shadow-lg border border-border-glass"
-            >
-              {/* Card Header */}
-              <div className="px-5 py-3 border-b border-border-glass bg-surface flex items-center justify-between text-xs font-mono">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-text-primary">@{whisper.authorHandle}</span>
-                  <span className="text-text-muted">·</span>
-                  <span className="text-text-secondary">
-                    {formatRelativeTime(whisper.createdAt)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 text-peach text-[11px]">
-                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{formatExpiresIn(whisper.expiresAt)}</span>
-                </div>
-              </div>
-
-              {/* Media image */}
-              <div className="relative aspect-[16/10] bg-black/90 overflow-hidden flex items-center justify-center">
-                <img
-                  src={whisper.mediaUrl}
-                  alt={whisper.caption}
-                  loading="lazy"
-                  className="w-full h-full object-cover"
-                  onError={(event) => {
-                    const image = event.currentTarget;
-                    if (image.dataset.fallbackApplied) return;
-                    image.dataset.fallbackApplied = '1';
-                    image.src = '/icon.svg';
-                  }}
-                />
-              </div>
-
-              {/* Content and reactions */}
-              <div className="p-5 space-y-3">
-                <p className="text-sm text-text-primary leading-relaxed">{whisper.caption}</p>
-
-                {whisper.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {whisper.tags.map((t) => (
-                      <span
-                        key={t}
-                        className="text-[11px] font-mono text-peach px-2 py-0.5 rounded-md bg-peach/10"
-                      >
-                        #{t}
-                      </span>
-                    ))}
+        <div className="space-y-5">
+          <AnimatePresence initial={false}>
+            {whispers.map((whisper) => (
+              <motion.article
+                layout
+                key={whisper.id}
+                initial={{ opacity: 0, y: 24, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -20, scale: 0.94 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                whileHover={{ y: -2 }}
+                className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-md"
+              >
+                {/* Card Header */}
+                <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-3 font-mono text-xs sm:px-5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="truncate font-bold text-[var(--text)]">
+                      @{whisper.authorHandle}
+                    </span>
+                    <span className="text-[var(--text-subtle)]">·</span>
+                    <span className="shrink-0 text-[var(--muted)]">
+                      {formatRelativeTime(whisper.createdAt)}
+                    </span>
                   </div>
-                )}
+                  <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent-coral)]/15 px-2.5 py-0.5 text-[11px] font-bold text-[var(--accent-coral)]">
+                    <Clock className="h-3 w-3" aria-hidden="true" />
+                    <span>{formatExpiresIn(whisper.expiresAt)}</span>
+                  </div>
+                </div>
 
-                {/* Reactions bar with strict 1-reaction rule and accessible labels */}
-                <div className="pt-3 border-t border-border-glass flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {REACTION_CONFIG.map(({ type, label, icon: Icon, color }) => {
-                      const isSelected = whisper.userReaction === type;
-                      const count = whisper.reactions[type] || 0;
+                {/* Media image */}
+                <div className="relative aspect-[16/10] overflow-hidden bg-neutral-950 flex items-center justify-center">
+                  <img
+                    src={whisper.mediaUrl}
+                    alt={whisper.caption}
+                    loading="lazy"
+                    className="h-full w-full object-cover transition-transform duration-500 hover:scale-[1.03]"
+                    onError={(event) => {
+                      const image = event.currentTarget;
+                      if (image.dataset.fallbackApplied) return;
+                      image.dataset.fallbackApplied = '1';
+                      image.src = '/icon.svg';
+                    }}
+                  />
+                </div>
 
-                      return (
-                        <button
-                          key={type}
-                          type="button"
-                          onClick={() => handleToggleReaction(whisper.id, type)}
-                          aria-label={`${label} reaction (${count})`}
-                          aria-pressed={isSelected}
-                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-mono min-h-[44px] transition-all ${
-                            isSelected
-                              ? 'bg-white/20 border border-white/40 font-bold scale-105'
-                              : 'bg-surface border border-border-glass text-text-secondary hover:text-text-primary'
-                          }`}
+                {/* Content and reactions */}
+                <div className="space-y-3 p-4 sm:p-5">
+                  <p className="text-sm leading-relaxed text-[var(--text)]">{whisper.caption}</p>
+
+                  {whisper.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {whisper.tags.map((t) => (
+                        <span
+                          key={t}
+                          className="rounded-lg bg-[var(--accent-coral)]/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[var(--accent-coral)]"
                         >
-                          <Icon className={`w-3.5 h-3.5 ${color}`} aria-hidden="true" />
-                          <span>{count}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                          #{t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
-                  <button
-                    onClick={() => setActiveCommentsWhisperId(whisper.id)}
-                    aria-label={`View ${whisper.commentsCount} replies`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border-glass text-xs font-mono text-text-secondary hover:text-text-primary min-h-[36px]"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5 text-bubblegum" aria-hidden="true" />
-                    <span>{whisper.commentsCount}</span>
-                  </button>
+                  {/* Reactions bar + Replies + Share */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+                    <ReactionBar
+                      reactions={whisper.reactions}
+                      userReaction={whisper.userReaction}
+                      onToggle={(type) => handleToggleReaction(whisper.id, type)}
+                    />
+
+                    <div className="flex items-center gap-1.5">
+                      <IconTooltip label="Reply" description="Add a pseudonymous comment" position="top">
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.9 }}
+                          onClick={() => setActiveCommentsWhisperId(whisper.id)}
+                          aria-label={`View ${whisper.commentsCount} replies`}
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 font-mono text-xs font-semibold text-[var(--muted)] hover:border-[var(--accent-blue)] hover:text-[var(--text)]"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 text-[var(--accent-blue)]" aria-hidden="true" />
+                          <span>{whisper.commentsCount}</span>
+                        </motion.button>
+                      </IconTooltip>
+
+                      <IconTooltip label="Throw / Share" description="Share this whisper or shake your phone" position="top">
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.9 }}
+                          onClick={() => handleShareWhisper(whisper)}
+                          aria-label="Share whisper"
+                          className="inline-flex min-h-[42px] w-[42px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted)] hover:border-[var(--accent-coral)] hover:text-[var(--accent-coral)]"
+                        >
+                          {sharedId === whisper.id ? (
+                            <Check size={15} className="text-[var(--accent-emerald)]" />
+                          ) : (
+                            <Share2 size={15} />
+                          )}
+                        </motion.button>
+                      </IconTooltip>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </article>
-          ))}
+              </motion.article>
+            ))}
+          </AnimatePresence>
         </div>
       )}
 
@@ -271,12 +371,15 @@ export const WhispersFeed: React.FC = () => {
       <Modal
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
-        title="Drop a Campus Whisper Reel"
-        description="Share a short-lived photo or reel with an automatic expiration timer."
+        title="Drop a Campus Whisper"
+        description="Share a short-lived moment. Shake your phone like throwing it to broadcast instantly!"
       >
-        <form onSubmit={handleCreateWhisper} className="space-y-4">
+        <form
+          onSubmit={handleCreateWhisper}
+          className={`space-y-4 ${isThrowing ? 'animate-throw-out' : ''}`}
+        >
           <div>
-            <label className="block text-xs font-mono font-bold text-text-primary mb-1">
+            <label className="mb-1 block font-mono text-xs font-bold text-[var(--text)]">
               Caption
             </label>
             <textarea
@@ -284,13 +387,13 @@ export const WhispersFeed: React.FC = () => {
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
               placeholder="What's happening right now on campus?"
-              className="w-full p-3 rounded-2xl bg-canvas border border-border-glass text-text-primary text-xs font-mono outline-none focus:border-peach"
+              className="w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-coral)]"
               required
             />
           </div>
 
           <div>
-            <label className="block text-xs font-mono font-bold text-text-primary mb-1">
+            <label className="mb-1 block font-mono text-xs font-bold text-[var(--text)]">
               Tags (comma separated)
             </label>
             <input
@@ -298,15 +401,15 @@ export const WhispersFeed: React.FC = () => {
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
               placeholder="Midterms, Courtyard, Engineering"
-              className="w-full p-2.5 rounded-xl bg-canvas border border-border-glass text-text-primary text-xs font-mono outline-none focus:border-peach"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-coral)]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-mono font-bold text-text-primary mb-1">
-              Server Expiration Timer
+            <label className="mb-1 block font-mono text-xs font-bold text-[var(--text)]">
+              Expiration Timer
             </label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {[
                 { id: 'snap', label: '1 Min' },
                 { id: '1h', label: '1 Hour' },
@@ -317,36 +420,46 @@ export const WhispersFeed: React.FC = () => {
                   key={dur.id}
                   type="button"
                   onClick={() => setSelectedDuration(dur.id as 'snap' | '1h' | '24h' | '1w')}
-                  className={`p-2 rounded-xl text-xs font-mono border min-h-[44px] transition-all ${
+                  className={`min-h-[44px] rounded-xl border p-2 font-mono text-xs font-bold transition-all ${
                     selectedDuration === dur.id
-                      ? 'bg-peach text-neutral-900 border-peach font-bold'
-                      : 'bg-canvas border-border-glass text-text-secondary'
+                      ? 'border-[var(--accent-coral)] bg-[var(--accent-coral)] text-white'
+                      : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   {dur.label}
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-text-muted font-mono mt-1">
-              This reel will be purged from the server when this duration lapses.
-            </p>
           </div>
 
-          <div className="pt-2 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setIsCreateOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs font-mono text-text-secondary hover:text-text-primary min-h-[44px]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={!caption.trim()}
-              className="px-5 py-2 rounded-full bg-peach text-neutral-900 font-mono text-xs font-bold disabled:opacity-40 min-h-[44px]"
-            >
-              Broadcast Whisper
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <IconTooltip label="Shake to Throw" description="Simulates tossing your phone to send this whisper">
+              <button
+                type="button"
+                disabled={!caption.trim()}
+                onClick={() => publishWhisper(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--accent-coral)] px-3.5 py-2 font-mono text-xs font-bold text-[var(--accent-coral)] hover:bg-[var(--accent-coral)]/10 disabled:opacity-40"
+              >
+                <Smartphone size={14} /> Throw
+              </button>
+            </IconTooltip>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsCreateOpen(false)}
+                className="min-h-[44px] rounded-xl px-4 py-2 font-mono text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!caption.trim()}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--accent-coral)] px-5 py-2 font-mono text-xs font-extrabold text-white disabled:opacity-40"
+              >
+                <Send size={14} /> Broadcast
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -367,13 +480,13 @@ export const WhispersFeed: React.FC = () => {
             value={commentText}
             onChange={(e) => setCommentText(e.target.value)}
             placeholder="Reply pseudonymously..."
-            className="w-full p-3 rounded-xl bg-canvas border border-border-glass text-text-primary text-xs font-mono outline-none focus:border-peach"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent-coral)]"
           />
           <div className="flex justify-end gap-2">
             <button
               type="submit"
               disabled={!commentText.trim()}
-              className="px-4 py-2 rounded-full bg-peach text-neutral-900 font-mono text-xs font-bold disabled:opacity-40 min-h-[44px]"
+              className="min-h-[44px] rounded-full bg-[var(--accent-coral)] px-5 py-2 font-mono text-xs font-extrabold text-white disabled:opacity-40"
             >
               Reply
             </button>
